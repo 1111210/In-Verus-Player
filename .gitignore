@@ -16,3 +16,6 @@ data_*/
 mono_crash.*.json
 /Dist
 /Charts
+
+# 本地分析 / 探针产物（不进仓库）
+.analysis/

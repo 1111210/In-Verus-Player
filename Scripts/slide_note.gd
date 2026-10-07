@@ -2,69 +2,88 @@
 class_name SlideNote
 extends Node3D
 
-@onready var mesh_instance = $MeshInstance3D
+## 滑键：判定与单键同一套时间分档（窗口 ×2、没有"滑太早"惩罚、任意幅度有效、
+## 一次滑动可命中多个同向滑键、吸附到最优档位）。规则见 Scripts/slide_judge.gd。
+## **反向滑动不成立**：滑动方向必须与谱面 direction 一致。
+
+@onready var mesh_instance: MeshInstance3D = $MeshInstance3D
 
 # --- 核心属性 ---
-var target_time: float
-var direction: int # -1 for left, 1 for right
-var width: float
-var note_speed: float
+var target_time: float = 0.0
+var direction: int = 1            # 仅用于楔形朝向的视觉翻转
+var speed_group: SpeedGroup = null
 
-# --- 判定状态 ---
-var is_in_judge_window: bool = false # 是否处于判定窗口
-var initial_cursor_x: float = 0.0      # 进入判定窗口时光标的初始位置
-var was_judged: bool = false           # 是否已经被判定过了，防止重复判定
+var judge: SlideJudge = null
+
+# 滑键的横向区域（世界 x）：中心 ± 宽度/2
+var region_left: float = 0.0
+var region_right: float = 0.0
+
 
 func _ready():
-	
 	# 给它一个独特的颜色
-	var mat = StandardMaterial3D.new()
+	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.5, 0.5, 1.0, 0.7)
 	mat.transparency = StandardMaterial3D.TRANSPARENCY_ALPHA
 	mesh_instance.material_override = mat
+	# 区域由摆放时的 x 与 scale.x（= 宽度 × 方向）决定
+	var half_width: float = absf(scale.x) * 0.5
+	region_left = position.x - half_width
+	region_right = position.x + half_width
+	judge = SlideJudge.new()
+	judge.setup(target_time)
 
-func _process(delta):
-	# 如果已经被判定，就不再移动
-	if was_judged:
+
+## 由 GameMain 派发：本次滑动的横向区间 [from_x, to_x] 与本滑键区域相交
+func on_swipe(from_x: float, to_x: float, now: float) -> void:
+	if judge == null or judge.finalized:
+		return
+	# 反向滑动不判定（也不消耗滑键）
+	if not SlideJudge.direction_matches(to_x - from_x, direction):
+		return
+	var low: float = minf(from_x, to_x)
+	var high: float = maxf(from_x, to_x)
+	if high < region_left or low > region_right:
+		return
+	var verdict := judge.register_swipe(now)
+	if verdict != "":
+		_finish(verdict)
+
+
+func _process(_delta):
+	var game = get_parent()
+	var current_time: float = game.song_position_sec
+
+	# 位置：与单键、空域同一套速度组映射（判定时刻一定落在判定线上）
+	position.z = game.z_for_time(target_time, speed_group)
+
+	# 自动播放：到达判定线即判 Exact+
+	if game.is_autoplay():
+		if current_time >= target_time:
+			_finish("Exact+")
+			return
+		visible = game.in_view(position.z, position.z)
 		return
 
-	# 移动逻辑
-	position.z += note_speed * delta
+	# 吸附判定的等待结束 / 一直没滑到时限 -> 结算
+	var verdict := judge.poll(current_time)
+	if verdict != "":
+		_finish(verdict)
+		return
 
-	# 过期自动销毁
-	var current_time = get_parent().song_position_sec
-	if current_time > target_time + 0.2: # 错过后0.2秒销毁
-		if not was_judged:
-			print("Slide Missed!")
-			# 可以在这里更新UI，显示MISS
-		queue_free()
+	# 可见性：与单键同一套判据（判定平面后方的物件照样显示）
+	visible = game.in_view(position.z, position.z)
 
-# 当 Note 进入判定窗口时，由 game_main 调用
-func enter_judge_window(cursor_x_pos: float):
-	if was_judged: return
-	is_in_judge_window = true
-	initial_cursor_x = cursor_x_pos
-	print("Slide note at time %f entered judge window." % target_time)
-# 在判定窗口的每一帧，由 game_main 调用
-func judge_slide(cursor_x_pos: float) -> bool:
-	if was_judged or not is_in_judge_window:
-		return false # 返回 false 表示判定未完成
-	var delta_x = cursor_x_pos - initial_cursor_x
-	var move_direction = sign(delta_x)
-	# 检查滑动距离是否足够
-	if abs(delta_x) >= get_parent().SLIDE_JUDGE_THRESHOLD:
-		if move_direction == direction:
-			# 方向正确
-			print("Slide: Exact+!")
-			get_parent().add_score("Exact+", global_position) # 让 game_main 处理加分
-		else:
-			# 方向错误
-			print("Slide: Break (Wrong Direction)!")
-			get_parent().add_score("Break", global_position)
-		
-		# 标记为已判定并准备消失
-		was_judged = true
-		# 可以在这里触发一个击中特效
-		queue_free() # 立即消失
-		return true # 返回 true 表示判定已完成
-	return false
+
+func region_intersects(low: float, high: float) -> bool:
+	return high >= region_left and low <= region_right
+
+
+func is_judged() -> bool:
+	return judge != null and judge.finalized
+
+
+func _finish(verdict: String) -> void:
+	# Break 0 分，其余按单键同一套分值；飘字走公共入口
+	get_parent().add_score(verdict, global_position)
+	queue_free()

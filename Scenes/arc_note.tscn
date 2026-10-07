@@ -5,4 +5,4 @@
 [node name="ArcNote" type="Node3D"]
 script = ExtResource("1_jaysg")
 
-[node name="ArcMesh" type="MeshInstance3D" parent="."]
+[node name="RegionMesh" type="MeshInstance3D" parent="."]

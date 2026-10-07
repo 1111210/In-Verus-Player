@@ -1,4 +1,4 @@
-[gd_scene load_steps=15 format=3 uid="uid://dh606i2o7tyx3"]
+[gd_scene load_steps=16 format=3 uid="uid://dh606i2o7tyx3"]
 
 [ext_resource type="Script" uid="uid://de6tbq0a6v3xj" path="res://Scripts/game_main.gd" id="1_ek0ft"]
 [ext_resource type="Material" uid="uid://c7djbnxpeasph" path="res://Textures/leftest_ground_tracks.tres" id="1_me05n"]
@@ -8,6 +8,7 @@
 [ext_resource type="Script" uid="uid://c7jxwjv8m1aih" path="res://Scripts/score_display.gd" id="6_blpvf"]
 [ext_resource type="PackedScene" uid="uid://bg67a4jkycqkk" path="res://Scenes/sky_cursor.tscn" id="7_12ds4"]
 [ext_resource type="Script" uid="uid://cb6ok5i7tsmcd" path="res://Scripts/time_display.gd" id="8_ikmlx"]
+[ext_resource type="Script" path="res://Scripts/game_ui.gd" id="9_gameui"]
 
 [sub_resource type="Environment" id="Environment_7ldut"]
 background_mode = 1
@@ -86,7 +87,9 @@ skeleton = NodePath("../Track2")
 
 [node name="MusicPlayer" type="AudioStreamPlayer" parent="."]
 stream = ExtResource("5_ikmlx")
-autoplay = true
+
+[node name="UI" type="CanvasLayer" parent="."]
+script = ExtResource("9_gameui")
 
 [node name="ScoreDisplay" type="Label3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.8205142, 3.4637258, -1.2485552)

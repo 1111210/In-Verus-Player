@@ -1,0 +1,10 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/hold_note.gd" id="1_hold"]
+
+[node name="HoldNote" type="Node3D"]
+script = ExtResource("1_hold")
+
+[node name="HoldBody" type="MeshInstance3D" parent="."]
+
+[node name="HoldHead" type="MeshInstance3D" parent="."]

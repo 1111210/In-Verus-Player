@@ -1,7 +1,8 @@
 # sky_cursor.gd
 extends Node3D
 
-# 光标的移动范围，晚点我们会从 game_main.gd 获取精确值
+# 光标的移动范围：由 GameMain 在 _ready 里按 SKY_MIN_X / SKY_MAX_X 赋值
+# （这里只是兜底默认值，谱面坐标换算用的是同一份范围）
 var min_x: float = -3.5
 var max_x: float = 3.5
 
@@ -11,8 +12,8 @@ var viewport_width: float
 func _ready():
 	# 获取屏幕（视口）的宽度
 	viewport_width = get_viewport().get_visible_rect().size.x
-	# 捕获鼠标，让它在游戏窗口内自由移动
-	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	# 注意：这里**不**捕获鼠标 —— 开始界面需要鼠标自由；
+	# 进入游戏时由 GameMain 切换成 MOUSE_MODE_CAPTURED。
 
 func _input(event):
 	# 我们只关心鼠标移动事件
