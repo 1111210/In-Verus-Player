@@ -4,18 +4,19 @@ extends Node3D
 
 ## 地面单键 / 多轨按键。
 ##
-## 渲染与单轨完全一致：**场景里预置了 6 个轨道分片 + 左右两个边界分片**，
-## 每个分片都是真实的 MeshInstance3D（网格与材质都在 note.tscn 里），
-## 脚本只按轨道范围摆放它们（节点变换），不再在程序里生成几何体。
-##   * 单轨：只显示那一条轨道的分片（= 原来的单键外观）；
-##   * 多轨：显示范围内的所有轨道分片，并在最左/最右轨道的外侧各显示一条亮边界；
-##     内部交界处没有边界，所以"一条多轨按键"与"并排的单轨按键"能区分开。
+## 渲染分片全部定义在 note.tscn 里（宽度与偏移都是场景数据，脚本只挑用哪一片）：
+##   * PieceSingle      单轨按键：比轨道宽度略窄（0.94）；
+##   * PieceEdgeLeft    多轨左边界：(轨道宽 + 单键宽)/2 = 0.97，向轨道外侧偏 0.015，
+##                      于是外端正好落在轨道边界、内端正好落在单键边缘；
+##   * PieceEdgeRight   多轨右边界：镜像；
+##   * PieceMiddle      多轨中部：与轨道同宽（1.0）；
+## 每个分片还各带一条边界颜色条（边界的两端），贴在整条按键最外侧。
 ##
-## 判定：与单轨完全一致，只是**按下范围内任意一条轨道**都算命中。
+## 摆放方式统一：把选中的分片按"该轨道自己的变换"放到轨道位置上（跟随轨道旋转、
+## 不拉伸），相邻分片自然拼成一条完整按键。判定与单轨一致 —— 按下范围内任意一条
+## 轨道都算命中。
 
 const LANE_COUNT := 6
-# 边界分片中心在轨道局部坐标里的位置（让它的外缘与轨道外缘对齐）
-const EDGE_OFFSET := 0.5 - 0.08
 
 # 这个Note应该被击中的时间（秒）
 var target_time: float = 0.0
@@ -29,9 +30,13 @@ var speed_group: SpeedGroup = null
 # 同帧的另一个按键必须能去找下一个物件）
 var judged: bool = false
 
-@onready var _lane_pieces: Array = [$Lane0, $Lane1, $Lane2, $Lane3, $Lane4, $Lane5]
-@onready var _edge_left: MeshInstance3D = $EdgeLeft
-@onready var _edge_right: MeshInstance3D = $EdgeRight
+@onready var _lanes: Array = [$Lane0, $Lane1, $Lane2, $Lane3, $Lane4, $Lane5]
+@onready var _piece_single: MeshInstance3D = $PieceSingle
+@onready var _piece_middle: MeshInstance3D = $PieceMiddle
+@onready var _piece_edge_left: MeshInstance3D = $PieceEdgeLeft
+@onready var _piece_edge_right: MeshInstance3D = $PieceEdgeRight
+@onready var _strip_slot_left: MeshInstance3D = $StripSlotLeft
+@onready var _strip_slot_right: MeshInstance3D = $StripSlotRight
 
 
 func covers_lane(lane: int) -> bool:
@@ -39,23 +44,46 @@ func covers_lane(lane: int) -> bool:
 
 
 ## 轨道摆放（由 GameMain 在 add_child 之后调用，需要读父节点的轨道表）。
-## 本节点自身只承担 z（下落位置），横向/倾斜/加宽都交给各分片的变换。
+## 本节点自身只承担 z（下落位置），横向/倾斜都在分片的变换里。
 func setup_lane() -> void:
 	var game = get_parent()
+	_strip_slot_left.visible = false
+	_strip_slot_right.visible = false
 	for lane in LANE_COUNT:
-		var piece: MeshInstance3D = _lane_pieces[lane]
-		var on := covers_lane(lane)
-		piece.visible = on
-		if on:
-			piece.transform = game.lane_transform(lane)
-	var multi := lane_end > lane_start
-	_edge_left.visible = multi
-	_edge_right.visible = multi
-	if multi:
-		_edge_left.transform = game.lane_transform(lane_start) * Transform3D(
-			Basis(), Vector3(-EDGE_OFFSET, 0.0, 0.0))
-		_edge_right.transform = game.lane_transform(lane_end) * Transform3D(
-			Basis(), Vector3(EDGE_OFFSET, 0.0, 0.0))
+		(_lanes[lane] as MeshInstance3D).visible = false
+
+	if lane_start == lane_end:
+		# 单轨：只摆一片"单轨按键"
+		_place(_lanes[lane_start], _piece_single, game.lane_transform(lane_start))
+		return
+
+	for lane in LANE_COUNT:
+		if not covers_lane(lane):
+			continue
+		var template: MeshInstance3D = _piece_middle
+		if lane == lane_start:
+			template = _piece_edge_left
+		elif lane == lane_end:
+			template = _piece_edge_right
+		_place(_lanes[lane], template, game.lane_transform(lane))
+
+	# 边界颜色条贴在整条按键最外侧两端
+	_place_strip(_strip_slot_left, _piece_edge_left, game.lane_transform(lane_start))
+	_place_strip(_strip_slot_right, _piece_edge_right, game.lane_transform(lane_end))
+
+
+## 把分片模板摆到轨道位置上（模板自身的偏移一起带过去）
+func _place(slot: MeshInstance3D, template: MeshInstance3D, lane_xf: Transform3D) -> void:
+	slot.mesh = template.mesh
+	slot.transform = lane_xf * template.transform
+	slot.visible = true
+
+
+func _place_strip(slot: MeshInstance3D, template: MeshInstance3D, lane_xf: Transform3D) -> void:
+	var strip := template.get_node("Strip") as MeshInstance3D
+	slot.mesh = strip.mesh
+	slot.transform = lane_xf * template.transform * strip.transform
+	slot.visible = true
 
 
 func _process(_delta):
