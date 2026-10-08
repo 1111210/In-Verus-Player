@@ -1,16 +1,20 @@
 shader_type spatial;
 render_mode blend_mix, cull_disabled, unshaded, depth_draw_opaque;
 
-// 判定线之后的片元（世界 z > 0，即"时间已经过去"的那一段）直接丢弃。
-// 长按 / 空域都用它来做"已经判过的部分不显示"，不需要每帧重建网格。
-// far_z 之外（比轨道远端还远）的片元也丢掉：与编辑器演示视图一样，
-// 长条只画到轨道尽头，不会穿出消失点。
+// 只按"轨道远端"裁剪：比轨道尽头更远（世界 z < far_z）的片元丢掉，
+// 与编辑器演示视图一致，长条不会穿出消失点。
+//
+// 这里**不再**按判定线（世界 z > 0）裁剪：那是几何位置而不是时间 ——
+//   * 反向流速的物件会被推到判定线靠近镜头的一侧（z > 0），按 z 裁会整段消失；
+//   * 迟按窗口内的物件本来就会越过判定线，按 z 裁会提前消失。
+// "已经判过的部分不显示"改由各物件按**时间**在 CPU 侧裁剪（见 arc_note.gd /
+// hold_note.gd 的取样与 z 范围计算）。
 uniform vec4 tint : source_color = vec4(0.7, 0.4, 0.7, 0.3);
 uniform float far_z = -50.0;
 
 void fragment() {
 	float world_z = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).z;
-	if (world_z > 0.0 || world_z < far_z) {
+	if (world_z < far_z) {
 		discard;
 	}
 	ALBEDO = tint.rgb;

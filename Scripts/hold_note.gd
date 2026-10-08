@@ -115,7 +115,12 @@ func _process(_delta: float) -> void:
 	var game = get_parent()
 	var now: float = game.song_position_sec
 
-	_update_pieces(game)
+	# 可见性优先：整条长按的 z 范围与可视范围不相交时，跳过每帧分片变换更新
+	var z_head_now: float = game.z_for_time(head_time, speed_group)
+	var z_tail_now: float = game.z_for_time(tail_time, speed_group)
+	visible = game.in_view(minf(z_head_now, z_tail_now), maxf(z_head_now, z_tail_now))
+	if visible:
+		_update_pieces(game)
 
 	# --- 判定 ---
 	var history := _judge_history(game, now)
@@ -132,25 +137,29 @@ func _process(_delta: float) -> void:
 		queue_free()
 		return
 
-	# --- 可见性 ---
-	var z_head: float = game.z_for_time(head_time, speed_group)
-	var z_tail: float = game.z_for_time(tail_time, speed_group)
-	visible = game.in_view(minf(z_head, z_tail), maxf(z_head, z_tail))
-
-
-## 每帧只叠加 z：身体沿 z 拉伸到头尾距离，头部贴在头部时刻（横向不拉伸）
+## 每帧只叠加 z：身体沿 z 拉伸到头尾距离，头部贴在头部时刻（横向不拉伸）。
+##
+## 持续型物件按**时间**裁：时间已经过去的部分（当前时刻之前）不显示 ——
+## 与编辑器演示视图一致。按时间裁而不是按世界 z 裁，反向流速下"时间还没到"
+## 的一段落在判定线靠近镜头的一侧（z > 0）也能正常显示。
 func _update_pieces(game) -> void:
+	var now: float = game.song_position_sec
 	var z_head: float = game.z_for_time(head_time, speed_group)
 	var z_tail: float = game.z_for_time(tail_time, speed_group)
-	var z_lo: float = minf(z_head, z_tail)
-	var z_hi: float = maxf(z_head, z_tail)
+	var begin: float = clampf(now, head_time, tail_time)
+	var z_begin: float = game.z_for_time(begin, speed_group)
+	var z_lo: float = minf(z_begin, z_tail)
+	var z_hi: float = maxf(z_begin, z_tail)
 	var length: float = maxf(0.01, z_hi - z_lo)
 	var mid: float = (z_lo + z_hi) * 0.5
 	var body_z := Transform3D(Basis().scaled(Vector3(1.0, 1.0, length)), Vector3(0.0, 0.0, mid))
 	var head_z := Transform3D(Basis(), Vector3(0.0, 0.0, z_head + HEAD_DEPTH * 0.5))
+	# 头部方块也按时间裁：时间过去就不再显示
+	var show_head: bool = now <= head_time
 	for entry in _pieces:
 		(entry[2] as MeshInstance3D).transform = (entry[0] as Transform3D) * body_z
 		(entry[3] as MeshInstance3D).transform = (entry[1] as Transform3D) * head_z
+		(entry[3] as MeshInstance3D).visible = show_head
 
 
 ## 判定用的状态时间线：

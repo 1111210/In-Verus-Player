@@ -33,12 +33,10 @@ var color_danger := Color(1.0, 0.0, 0.0, 0.3)
 # 透明材质的绘制顺序：数值越大越后画（禁区压在同位置的空域之上，避免同深度互闪）
 var render_priority: int = 0
 
-# 网格记录的是"参考时刻"下的形状：每个顶点按 scroll_ms(参考时刻 -> 该点) 摆放。
-# 只要当前时刻还停在同一个流速段内，整条飘带就是刚体 —— 节点平移即可；
-# 只有跨过流速段边界（轨迹出现新折点、形状真的变了）时才重建网格。
-# 这就是"按需计算"：不做每帧重建，也不做每帧全量采样。
+# 持续型物件的显示规则：**时间已经过去的部分不显示**（与编辑器演示视图一致）。
+# 所以网格每帧只覆盖 [当前时刻, 结束时刻]，按世界 z 裁剪做不到这件事 ——
+# 反向流速时"还没到"的一段会落在判定线靠近镜头的一侧，按 z 裁会整段消失。
 var _mesh_ref_time: float = INF
-var _mesh_segment_index: int = -1
 
 
 func _ready():
@@ -64,16 +62,16 @@ func _ready():
 func _process(_delta):
 	var game = get_parent()
 	var current_time: float = game.song_position_sec
-	var index: int = 0
-	if speed_group != null:
-		index = speed_group.segment_index_at(current_time)
-	# 流速段变了（或时间被拖回）才重建：形状在此之前是刚体
-	if index != _mesh_segment_index or _mesh_ref_time > current_time:
-		_rebuild_mesh(current_time)
-		_mesh_segment_index = index
 
-	# 参考网格不动，节点按「参考时刻 -> 当前时刻」滚过的距离整体平移
-	position.z = game.z_from_scroll_ms(game.scroll_ms(current_time, _mesh_ref_time, speed_group))
+	# 可见性优先：整条飘带的 z 范围与可视范围不相交就直接跳过（省掉重建与判定渲染开销）。
+	# z 范围用"当前时刻 -> 结束"这一段算，因为时间过去的部分本来就不显示。
+	var z_near: float = game.z_for_time(current_time, speed_group)
+	var z_far: float = game.z_for_time(end_time, speed_group)
+	visible = game.in_view(minf(z_near, z_far), maxf(z_near, z_far))
+	if visible:
+		# 每帧按当前时刻重建：飘带只覆盖"时间还没到"的那一段（持续型物件按时间裁）
+		_rebuild_mesh(current_time, current_time)
+		position.z = 0.0
 
 	# --- 判定：状态源 = 鼠标是否停在区域左右边界之内（禁区取反） ---
 	var cursor_x: float = game.sky_cursor.position.x
@@ -98,13 +96,6 @@ func _process(_delta):
 		queue_free()
 		return
 
-	# 可见性：整条飘带的 z 范围与可视范围相交才显示；
-	# 着色器已经保证"判定线之后（已判过）的那一段"不会画出来。
-	var z_start: float = game.z_for_time(start_time, speed_group)
-	var z_end: float = game.z_for_time(end_time, speed_group)
-	visible = game.in_view(minf(z_start, z_end), maxf(z_start, z_end))
-
-
 ## 鼠标此刻是否停在空域的左右边界之内
 func _is_inside(cursor_x: float, time: float) -> bool:
 	var bounds := get_boundaries_at_time(time)
@@ -121,17 +112,19 @@ func _danger_state(inside: bool) -> bool:
 	return not inside
 
 
-# 采样时刻 = 关键点（宽度折点）+ 流速段边界（运动折点）。
+# 采样时刻 = max(起始, from_time) 起的 关键点（宽度折点）+ 流速段边界（运动折点）。
 # 两类折点之间轨迹是严格直线，所以这样构建的飘带是**精确**的，不是近似采样。
-func _sample_times() -> PackedFloat64Array:
+# from_time 用来裁掉"时间已经过去"的那一段（按时间裁，与判定线在哪一侧无关）。
+func _sample_times(from_time: float) -> PackedFloat64Array:
+	var begin: float = maxf(start_time, from_time)
 	var times := PackedFloat64Array()
-	times.append(start_time)
+	times.append(begin)
 	if speed_group != null:
-		for cut in speed_group.segment_starts_between(start_time, end_time):
+		for cut in speed_group.segment_starts_between(begin, end_time):
 			times.append(cut)
 	for kp in key_points:
 		var t := float(kp[0])
-		if t > start_time + 1e-9 and t < end_time - 1e-9:
+		if t > begin + 1e-9 and t < end_time - 1e-9:
 			times.append(t)
 	times.append(end_time)
 	times.sort()
@@ -142,15 +135,14 @@ func _sample_times() -> PackedFloat64Array:
 	return out
 
 
-# 核心！按参考时刻生成网格
-func _rebuild_mesh(reference_time: float) -> void:
+# 核心！按参考时刻生成网格；只覆盖 [from_time, end_time] 这一段
+func _rebuild_mesh(reference_time: float, from_time: float) -> void:
 	if not is_instance_valid(mesh_instance):
 		print("RegionMesh node not found inside region scene!")
 		return
 	var game = get_parent()
 	_mesh_ref_time = reference_time
-
-	var times := _sample_times()
+	var times := _sample_times(from_time)
 	var surface_tool := SurfaceTool.new()
 	surface_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 
