@@ -777,8 +777,9 @@ func spawn_hold(start_time, lane_start: int, lane_end: int, duration, group: Spe
 	hold_instance.head_time = float(start_time)
 	hold_instance.tail_time = float(start_time) + float(duration)
 	hold_instance.speed_group = group if group != null else default_speed_group
-	# 单轨：沿用"节点带轨道变换"的老做法；多轨：把各轨几何烘焙进网格（见 HoldNote.setup_lane）
-	hold_instance.position = Vector3(0.0, 0.0, z_for_time(hold_instance.head_time, hold_instance.speed_group))
+	# 长按的 z 由复制出来的分片自己携带（每帧按速度组实时推算，见 HoldNote._update_pieces），
+	# 节点本身待在原点 —— 这里**不能**再写一个 z，否则分片会整体偏移。
+	hold_instance.position = Vector3.ZERO
 	add_child(hold_instance)
 	hold_instance.setup_lane()
 

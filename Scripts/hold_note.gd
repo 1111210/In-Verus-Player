@@ -63,6 +63,9 @@ var _active_window: Vector2 = Vector2(-INF, INF)
 
 func _ready() -> void:
 	var game = get_parent()
+	# 分片的 z 直接就是世界 z（见 _update_pieces），所以节点自己必须待在原点；
+	# 否则 spawn 时写进来的 z 会整体偏掉，长按会被推到轨道远端之外、什么都看不到。
+	position = Vector3.ZERO
 	_view_phase = game.view_phase()
 	_plane_y = game.ground_plane_y(lane_start, lane_end)
 	# 长按的可见范围用两端判定时刻（与 _process 里的 in_view 判据一致）
