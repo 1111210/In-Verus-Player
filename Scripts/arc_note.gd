@@ -27,8 +27,8 @@ var _state: StateTimeline = null
 var _finished: bool = false
 
 # 画面上"安全 / 危险"两种颜色（空域：在区域内 = 安全；禁区反过来）
-var color_safe := Color(1.0, 0.5, 1.0, 0.3)
-var color_danger := Color(1.0, 0.0, 0.0, 0.3)
+var color_safe := Color(0.3, 0.5, 1.0, 0.7)
+var color_danger := Color(0.3, 0.5, 1.0, 0.7)
 # 透明材质的绘制顺序：数值越大越后画（禁区压在同位置的空域之上，避免同深度互闪）
 var render_priority: int = 0
 
@@ -106,6 +106,10 @@ func _process(_delta):
 		game.add_interval_score(entry[1], game.base_note_score(), popup_position)
 	if game.is_autoplay():
 		change_mesh_color(color_safe)        # 自动播放恒为"安全"配色
+	elif current_time < start_time:
+		# 还没到判定线：不参与判定，用"接近中"的配色（禁区一律安全色，
+		# 见 ForbiddenNote._approach_color；空域仍按鼠标是否在区域内）
+		change_mesh_color(_approach_color(inside))
 	else:
 		change_mesh_color(color_danger if _danger_state(inside) else color_safe)
 
@@ -138,6 +142,12 @@ func _held_state(inside: bool) -> bool:
 ## 画面上的"危险"状态：空域 = 离开区域；禁区重写为"停在区域内"
 func _danger_state(inside: bool) -> bool:
 	return not inside
+
+
+## 物件还没到判定线时的配色。空域照旧（在区域内 = 安全），禁区重写为恒安全色 ——
+## 还没轮到你躲避/保持的时候，不该先闪危险色干扰玩家。
+func _approach_color(inside: bool) -> Color:
+	return color_danger if _danger_state(inside) else color_safe
 
 
 # 采样时刻 = 关键点（宽度折点）+ 流速段边界（运动折点）。

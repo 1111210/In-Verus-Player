@@ -16,8 +16,8 @@ extends ArcNote
 
 
 func _ready():
-	color_safe = Color(0.62, 0.13, 0.13, 0.30)      # 安全（待在区域外）
-	color_danger = Color(1.0, 0.32, 0.10, 0.58)     # 危险（停在区域内）
+	color_safe = Color(0.8, 0.13, 0.13, 0.7)      # 安全（待在区域外）
+	color_danger = Color(0.8, 0.13, 0.13, 0.7)     # 危险（停在区域内）
 	render_priority = 1
 	super._ready()
 
@@ -28,3 +28,9 @@ func _held_state(inside: bool) -> bool:
 
 func _danger_state(inside: bool) -> bool:
 	return inside
+
+
+## 还没到判定线（start_time 之前）一律用安全色：那段飘带不参与判定，
+## 玩家还没有"必须躲开"的义务，先闪危险色只会干扰判断。
+func _approach_color(_inside: bool) -> Color:
+	return color_safe
