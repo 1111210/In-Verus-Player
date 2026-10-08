@@ -37,6 +37,8 @@ var render_priority: int = 0
 # 所以网格每帧只覆盖 [当前时刻, 结束时刻]，按世界 z 裁剪做不到这件事 ——
 # 反向流速时"还没到"的一段会落在判定线靠近镜头的一侧，按 z 裁会整段消失。
 var _mesh_ref_time: float = INF
+# 已经写进材质的近端裁剪阈值（世界 z）；窗口尺寸变化时才重写
+var _clip_near_z: float = -INF
 
 
 func _ready():
@@ -51,6 +53,7 @@ func _ready():
 	if is_instance_valid(mesh_instance):
 		mesh_instance.material_override = mat
 	var game = get_parent()
+	_update_near_clip(game)              # 整条飘带都在空域平面上
 	_state = StateTimeline.new()
 	if game.is_autoplay():
 		_state.record(start_time, true)      # 自动播放：一直视为"保持"
@@ -67,8 +70,9 @@ func _process(_delta):
 	# z 范围用"当前时刻 -> 结束"这一段算，因为时间过去的部分本来就不显示。
 	var z_near: float = game.z_for_time(current_time, speed_group)
 	var z_far: float = game.z_for_time(end_time, speed_group)
-	visible = game.in_view(minf(z_near, z_far), maxf(z_near, z_far))
+	visible = game.in_view(minf(z_near, z_far), maxf(z_near, z_far), game.SKY_PLANE_Y)
 	if visible:
+		_update_near_clip(game)
 		# 每帧按当前时刻重建：飘带只覆盖"时间还没到"的那一段（持续型物件按时间裁）
 		_rebuild_mesh(current_time, current_time)
 		position.z = 0.0
@@ -80,7 +84,7 @@ func _process(_delta):
 		var held := _held_state(inside)
 		if _state.state_at(current_time) != held:
 			_state.record(current_time, held)
-	var popup_position := Vector3(cursor_x, 0.675 + 0.35, -0.5)
+	var popup_position := Vector3(cursor_x, game.SKY_PLANE_Y + 0.35, -0.5)
 	for entry in judge.step(current_time, _state):
 		game.add_interval_score(entry[1], _interval_share, popup_position)
 	if game.is_autoplay():
@@ -177,6 +181,18 @@ func change_mesh_color(color):
 		mat.set_shader_parameter("tint", color)
 	elif mat is StandardMaterial3D:
 		mat.albedo_color = color
+
+
+## 近端裁剪：把"画面下边界所在的 z"写进材质，画面下边界之外的片元直接丢弃。
+## 飘带只有一种平面（空域平面），窗口尺寸变化时值才会变，所以只在真的变了时写。
+func _update_near_clip(game) -> void:
+	var near_z: float = game.near_clip_z(game.SKY_PLANE_Y)
+	if absf(near_z - _clip_near_z) < 0.0005:
+		return
+	_clip_near_z = near_z
+	var mat = mesh_instance.material_override if is_instance_valid(mesh_instance) else null
+	if mat is ShaderMaterial:
+		(mat as ShaderMaterial).set_shader_parameter("near_z", near_z)
 
 
 # 根据歌曲时间，计算出当前光标应该在的左右边界

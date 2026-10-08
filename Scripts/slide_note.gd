@@ -62,7 +62,7 @@ func _process(_delta):
 		if current_time >= target_time:
 			_finish("Exact+")
 			return
-		visible = game.in_view(position.z, position.z)
+		visible = game.in_view(position.z, position.z, game.SKY_PLANE_Y)
 		return
 
 	# 吸附判定的等待结束 / 一直没滑到时限 -> 结算
@@ -72,7 +72,7 @@ func _process(_delta):
 		return
 
 	# 可见性：与单键同一套判据（判定平面后方的物件照样显示）
-	visible = game.in_view(position.z, position.z)
+	visible = game.in_view(position.z, position.z, game.SKY_PLANE_Y)
 
 
 func region_intersects(low: float, high: float) -> bool:

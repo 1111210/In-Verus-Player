@@ -39,6 +39,13 @@ var _multi_state: StateTimeline = null
 var _auto_state: StateTimeline = null
 # 每条轨道复制出来的分片：[身体基准变换, 头部基准变换, 身体节点, 头部节点]
 var _pieces: Array = []
+# 本物件所在轨道的最高几何平面（近端裁剪与可见性都按它算）
+var _plane_y: float = 0.0
+# 本实例自己的分片材质：近端裁剪阈值与本物件所在轨道有关，
+# 不能改场景共享材质（否则会串到别的长按上）
+var _clip_materials: Array[ShaderMaterial] = []
+# 已经写进材质的近端裁剪阈值（世界 z）
+var _clip_near_z: float = -INF
 
 @onready var _piece_body_single: MeshInstance3D = $PieceBodySingle
 @onready var _piece_body_middle: MeshInstance3D = $PieceBodyMiddle
@@ -51,17 +58,34 @@ var _pieces: Array = []
 
 
 func _ready() -> void:
-	# 分片材质来自场景；着色器里的 far_z 与 NOTE_SPAWN_Z 保持一致（常量，设一次即可）
+	var game = get_parent()
+	_plane_y = game.ground_plane_y(lane_start, lane_end)
+	# 分片材质来自场景，但每个实例各复制一份：着色器里的 far_z 是常量，
+	# 近端裁剪阈值（near_z）则按本物件所在轨道的平面高度填写 —— 见 _update_near_clip
 	var far_z := game_far_z()
+	var copies: Dictionary = {}
 	for piece in [_piece_body_single, _piece_body_middle, _piece_body_edge_left,
 			_piece_body_edge_right, _piece_head_single, _piece_head_middle,
-			_piece_head_edge_left, _piece_head_edge_right]:
-		var mesh: Mesh = (piece as MeshInstance3D).mesh
-		if mesh != null and mesh.surface_get_material(0) is ShaderMaterial:
-			(mesh.surface_get_material(0) as ShaderMaterial).set_shader_parameter("far_z", far_z)
+			_piece_head_edge_left, _piece_head_edge_right,
+			_piece_body_edge_left.get_node_or_null("Strip"),
+			_piece_body_edge_right.get_node_or_null("Strip")]:
+		var node := piece as MeshInstance3D
+		if node == null:
+			continue
+		var mesh: Mesh = node.mesh
+		if mesh == null or not (mesh.surface_get_material(0) is ShaderMaterial):
+			continue
+		var source := mesh.surface_get_material(0) as ShaderMaterial
+		var key := source.get_instance_id()
+		if not copies.has(key):
+			var mat := source.duplicate() as ShaderMaterial
+			mat.set_shader_parameter("far_z", far_z)
+			copies[key] = mat
+			_clip_materials.append(mat)
+		node.material_override = copies[key]
+	_update_near_clip(game)
 
 	_multi_state = StateTimeline.new()
-	var game = get_parent()
 	_auto_state = StateTimeline.new()
 	if game.is_autoplay():
 		_auto_state.record(head_time, true)
@@ -73,6 +97,18 @@ func _ready() -> void:
 
 func game_far_z() -> float:
 	return float(get_parent().NOTE_SPAWN_Z)
+
+
+## 近端裁剪：把"画面下边界所在的 z"写进本实例的分片材质，画面下边界之外的片元
+## 直接丢弃（长按身体会沿 z 拉得很长，靠近镜头的那一截没有画的必要）。
+## 值只跟窗口尺寸有关，所以只在真的变了时写一次。
+func _update_near_clip(game) -> void:
+	var near_z: float = game.near_clip_z(_plane_y)
+	if absf(near_z - _clip_near_z) < 0.0005:
+		return
+	_clip_near_z = near_z
+	for mat in _clip_materials:
+		mat.set_shader_parameter("near_z", near_z)
 
 
 ## 轨道摆放（由 GameMain 在 add_child 之后调用）：按轨道范围挑分片并复制到轨道位置上
@@ -118,8 +154,9 @@ func _process(_delta: float) -> void:
 	# 可见性优先：整条长按的 z 范围与可视范围不相交时，跳过每帧分片变换更新
 	var z_head_now: float = game.z_for_time(head_time, speed_group)
 	var z_tail_now: float = game.z_for_time(tail_time, speed_group)
-	visible = game.in_view(minf(z_head_now, z_tail_now), maxf(z_head_now, z_tail_now))
+	visible = game.in_view(minf(z_head_now, z_tail_now), maxf(z_head_now, z_tail_now), _plane_y)
 	if visible:
+		_update_near_clip(game)
 		_update_pieces(game)
 
 	# --- 判定 ---

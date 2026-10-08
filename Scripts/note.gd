@@ -67,6 +67,8 @@ func _add_piece(template: MeshInstance3D, lane_xf: Transform3D) -> void:
 func _process(_delta):
 	var game = get_parent()
 	var current_time: float = game.song_position_sec
+	# 本物件所在轨道范围里最高的几何面：近端裁剪（画面下边界之外不画）按它算
+	var plane_y: float = game.ground_plane_y(lane_start, lane_end)
 
 	# 位置：判定时刻落在判定线上，其它时刻按 D(t) = ∫_t^{t_judge} v du 反推。
 	# 与编辑器演示视图同一套算法 —— 变速时**已经在场上的物件**也会立刻重排。
@@ -79,7 +81,7 @@ func _process(_delta):
 			judged = true
 			queue_free()
 			return
-		visible = game.in_view(position.z, position.z)
+		visible = game.in_view(position.z, position.z, plane_y)
 		return
 
 	# 判定窗口结束后按**时间**回收
@@ -91,7 +93,7 @@ func _process(_delta):
 		return
 
 	# 可见性：落在可视范围内才显示 —— 判定平面后方的物件照样显示
-	visible = game.in_view(position.z, position.z)
+	visible = game.in_view(position.z, position.z, plane_y)
 
 
 ## 飘字位置：键宽中心上方（多轨取范围中心）

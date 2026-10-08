@@ -57,6 +57,14 @@ const BUILTIN_CHARTS := [
 # 编辑器谱面里的 0..1 合法区就映射到这个区间。
 const SKY_MIN_X := -3.5
 const SKY_MAX_X := 3.5
+# 空域 / 禁区 / 滑键所在的平面高度（与 spawn_slide / spawn_arc 里的 0.675 一致）
+const SKY_PLANE_Y := 0.675
+# 地面分片自身的厚度余量：轨道平面高度 + 它 = 物件的最高几何面。
+# 可见性与近端裁剪都按"最高几何面"算，宁可多画一点，也不裁掉画面里的像素。
+const NOTE_PLANE_PAD := 0.03
+# 近端裁剪的安全余量（世界 z）：z 越大越靠近镜头，所以这里**加**一个正数
+# = 阈值再往镜头方向让一点 = 少裁一点、更安全（边界估计有误差也不会裁到画面里）。
+const NEAR_CLIP_SAFETY := 0.02
 
 # --- 运行状态 ---
 enum Mode { MENU, PLAYING, RESULT }
@@ -279,8 +287,7 @@ var timing: TimingMap = null
 var bar_lines: BarLines = null
 # 轨道远端对应的滚动毫秒（可视跨度）
 var scroll_span_ms: float = DEFAULT_SCROLL_SPAN_MS
-var _z_near_cache: float = -1.0
-var _z_near_key: Vector2i = Vector2i(0, 0)
+var _z_near_cache: Dictionary = {}
 
 func _ready():
 	# 游戏开始时调用
@@ -630,34 +637,47 @@ func _build_notes():
 	for entry in slide_chart_data:
 		spawn_slide(entry, group_of(entry[4] if entry.size() > 4 else 0))
 
-## 判定平面后方（z > 0 一侧）还能看到多远：投影正好落到画面下边界的 z。
-## 作用与编辑器演示视图的 PreviewScene.visible_z_near 相同，按窗口尺寸缓存。
-func visible_z_near() -> float:
+## 某个平面（y = plane_y）在画面上"还能看到"的最近 z：投影正好落到画面下边界的 z。
+## 比它更靠近摄像机的部分一定在画面之外，可以裁掉。按 (平面高度, 窗口尺寸) 缓存。
+func visible_z_near(plane_y: float = 0.0) -> float:
 	var viewport := get_viewport()
 	if viewport == null:
 		return 8.0
 	var size := viewport.get_visible_rect().size
-	var key := Vector2i(int(size.x), int(size.y))
-	if _z_near_key == key and _z_near_cache > 0.0:
-		return _z_near_cache
+	var key := Vector3(plane_y, size.x, size.y)
+	if _z_near_cache.has(key):
+		return float(_z_near_cache[key])
 	var camera: Camera3D = $Camera3D
 	var low := 0.0
 	var high := maxf(1.0, camera.global_position.z - 0.2)
 	for i in range(32):
 		var mid := (low + high) * 0.5
-		if camera.unproject_position(Vector3(0.0, 0.0, mid)).y <= size.y:
+		if camera.unproject_position(Vector3(0.0, plane_y, mid)).y <= size.y:
 			low = mid
 		else:
 			high = mid
-	_z_near_key = key
-	_z_near_cache = low
+	_z_near_cache[key] = low
 	return low
 
+
+## 地面轨道范围（含两端）里最高的几何平面高度 —— 侧轨（y = 0.4）比中间四轨高，
+## 所以可见性与近端裁剪都要按各物件**自己**的最高面算，才既不会裁掉画面里的像素，
+## 也不会把已经出了画面的那一截留着画。
+func ground_plane_y(lane_start: int, lane_end: int) -> float:
+	return maxf(TRACKS_Y[lane_start], TRACKS_Y[lane_end]) + NOTE_PLANE_PAD
+
+## 近端裁剪阈值：某个平面上"已经出了画面下边界"的 z，加上一点安全余量。
+## 比它更靠近镜头的片元一定在画面之外（甚至跑到镜头后面）：物件整段跳过不画，
+## 分片的片元由 clip_behind_line 着色器直接丢弃 —— 即"超出摄像头近端范围的裁剪"。
+func near_clip_z(plane_y: float = 0.0) -> float:
+	return visible_z_near(plane_y) + NEAR_CLIP_SAFETY
+
 ## 物件这一段（世界 z 范围 [z_min, z_max]）此刻是否落在可视范围内：
-## 远端不超过轨道远端（NOTE_SPAWN_Z），近端不越过判定平面后方的可视下界。
+## 远端不超过轨道远端（NOTE_SPAWN_Z），近端不越过该平面在画面下边界的可视下界。
 ## 判定已经结束的物件由各自脚本负责消失，不在这里判断。
-func in_view(z_min: float, z_max: float) -> bool:
-	return z_max >= NOTE_SPAWN_Z and z_min <= visible_z_near()
+## plane_y = 物件所在的最高几何面（地面用 ground_plane_y，空域/滑键用 SKY_PLANE_Y）。
+func in_view(z_min: float, z_max: float, plane_y: float = 0.0) -> bool:
+	return z_max >= NOTE_SPAWN_Z and z_min <= near_clip_z(plane_y)
 
 ## 单键 / 多轨按键：[起, 止] 轨道（含两端）。多轨时几何烘焙进网格、节点不带轨道变换。
 func spawn_note(time, lane_start: int, lane_end: int = -1, group: SpeedGroup = null):

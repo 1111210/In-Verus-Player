@@ -7,16 +7,19 @@
 shader = ExtResource("2_clip")
 shader_parameter/tint = Color(0.42, 0.62, 1, 0.75)
 shader_parameter/far_z = -50.0
+shader_parameter/near_z = 3.0
 
 [sub_resource type="ShaderMaterial" id="Material_head"]
 shader = ExtResource("2_clip")
 shader_parameter/tint = Color(0.55, 0.75, 1, 0.95)
 shader_parameter/far_z = -50.0
+shader_parameter/near_z = 3.0
 
 [sub_resource type="ShaderMaterial" id="Material_edge"]
 shader = ExtResource("2_clip")
 shader_parameter/tint = Color(0.72, 0.88, 1, 0.95)
 shader_parameter/far_z = -50.0
+shader_parameter/near_z = 3.0
 
 [sub_resource type="BoxMesh" id="Mesh_body_single"]
 material = SubResource("Material_body")
