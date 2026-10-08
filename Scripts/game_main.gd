@@ -65,6 +65,10 @@ const NOTE_PLANE_PAD := 0.03
 # 近端裁剪的安全余量（世界 z）：z 越大越靠近镜头，所以这里**加**一个正数
 # = 阈值再往镜头方向让一点 = 少裁一点、更安全（边界估计有误差也不会裁到画面里）。
 const NEAR_CLIP_SAFETY := 0.02
+# 远处物件的隔帧计算：判定必须每帧跑，但"位置 + 可见性"可以隔几帧算一次。
+# 大谱面里绝大多数物件都远在轨道之外，这一项能省掉一大半每帧遍历开销；
+# 已经可见的物件仍然每帧都算（不闪、不迟）。
+const VIEW_UPDATE_STRIDE := 3
 
 # --- 运行状态 ---
 enum Mode { MENU, PLAYING, RESULT }
@@ -478,6 +482,10 @@ func _clear_objects() -> void:
 			node.queue_free()
 		elif node is Label3D and node.has_method("show_judgement"):
 			node.queue_free()
+	# 活跃窗口调度表里都是上一局的物件，一起清掉
+	_activation_queue.clear()
+	_activation_index = 0
+	_activation_sorted = true
 
 
 func _count_objects() -> int:
@@ -504,6 +512,64 @@ func _compute_time_bounds() -> void:
 		last = maxf(last, float(entry[0]))
 	_first_note_time = 0.0 if first == INF else first
 	_last_note_time = maxf(last, _first_note_time)
+
+
+## 歌曲开始时刻（首个物件之前 LEAD_IN_SECONDS 秒）
+func song_start_time() -> float:
+	return _first_note_time - LEAD_IN_SECONDS
+
+
+## 歌曲结束时刻（最后一个物件结束 1.5 秒后进结算，之后的计算都没有意义）
+func chart_end_time() -> float:
+	return _last_note_time + 1.5
+
+
+## 预先算好的活跃窗口调度：[[时刻, 物件], ...]，到点唤醒（见 VisibleWindow）
+var _activation_queue: Array = []
+var _activation_index: int = 0
+var _activation_sorted: bool = true
+
+
+## 各物件在 _ready 里调用：预计算"什么时候需要参与游戏循环"，
+## 还没到时间的先 set_process(false)（位置/可见性/判定全都停掉），到点再由
+## _run_activation_queue 唤醒。返回 [起, 止]，物件自己用它判断什么时候可以彻底停掉。
+func schedule_activation(obj, head_sec: float, tail_sec: float,
+		clamp_head: bool, plane_y: float) -> Vector2:
+	var window: Vector2 = VisibleWindow.compute(self, obj.speed_group,
+		head_sec, tail_sec, clamp_head, plane_y)
+	if song_position_sec < window.x:
+		# 还没到窗口：连"显示"也一起关掉（节点默认 visible = true，
+		# 不关的话它会被当成可见物体送去渲染，白白多出一堆绘制调用）
+		obj.visible = false
+		obj.set_process(false)
+		_activation_queue.append([window.x, obj])
+		_activation_sorted = false
+	elif song_position_sec > window.y:
+		obj.visible = false
+		obj.set_process(false)
+	return window
+
+
+func _run_activation_queue() -> void:
+	if _activation_queue.is_empty():
+		return
+	if not _activation_sorted:
+		# 只排还没处理的那一段：前面已经唤醒过的条目不能再排回队首
+		if _activation_index > 0:
+			_activation_queue = _activation_queue.slice(_activation_index)
+			_activation_index = 0
+		_activation_queue.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+		_activation_sorted = true
+	while _activation_index < _activation_queue.size() \
+			and float(_activation_queue[_activation_index][0]) <= song_position_sec:
+		var obj = _activation_queue[_activation_index][1]
+		_activation_index += 1
+		if is_instance_valid(obj):
+			obj.set_process(true)
+	if _activation_index >= _activation_queue.size():
+		_activation_queue.clear()
+		_activation_index = 0
+		_activation_sorted = true
 
 
 ## 运行时加载外部音频：mp3 直接喂字节流，ogg/wav 用各自的 load_from_file
@@ -546,6 +612,8 @@ func _process(delta):
 	if song_position_sec > _last_note_time + 1.5:
 		_finish_run()
 		return
+	# 预计算的活跃窗口：到点的物件才唤醒（窗口之外它们完全不参与逐帧循环）
+	_run_activation_queue()
 	
 	# --- 物件生成逻辑 ---
 	# 物件在 _build_notes() 里一次建好，之后每帧按"是否落在可见范围"决定显示
@@ -809,6 +877,24 @@ func lane_center_x(lane_start: int, lane_end: int) -> float:
 	return (TRACKS_X[lane_start] + TRACKS_X[lane_end]) * 0.5
 
 
+## 给每个物件发一个错开的相位（0 .. VIEW_UPDATE_STRIDE-1）：
+## 远处的物件隔帧算位置/可见性时，不会所有物件都挤在同一帧算。
+var _view_phase_counter: int = 0
+
+func view_phase() -> int:
+	_view_phase_counter = (_view_phase_counter + 1) % VIEW_UPDATE_STRIDE
+	return _view_phase_counter
+
+
+## 本帧要不要重算这个物件的位置/可见性：
+## 可见中 -> 每帧都算；不可见 -> 每 VIEW_UPDATE_STRIDE 帧算一次。
+## （判定逻辑不受影响，仍然每帧都跑。）
+func view_due(is_visible: bool, phase: int) -> bool:
+	if is_visible:
+		return true
+	return (Engine.get_process_frames() + phase) % VIEW_UPDATE_STRIDE == 0
+
+
 ## 第 lane 轨的本地 x 乘多少 = 世界 x 偏移（侧轨是"先旋转 ∓30°、再把世界 x 拉 1.5 倍"，
 ## 所以只有 cos 分量留在 x 上）。
 func lane_x_scale(lane: int) -> float:
@@ -869,7 +955,9 @@ func _dispatch_swipe() -> void:
 	_last_cursor_x = cursor_x
 	var low: float = minf(from_x, cursor_x)
 	var high: float = maxf(from_x, cursor_x)
-	for node in get_children():
+	# 用下标遍历，避免每帧 get_children() 复制一份完整子节点数组（大谱面下这本身就够贵）
+	for i in get_child_count():
+		var node := get_child(i)
 		if node is SlideNote and not node.is_judged() and node.region_intersects(low, high):
 			node.on_swipe(from_x, cursor_x, song_position_sec)
 
@@ -937,7 +1025,8 @@ func judge_press(track_num):
 	var best_note_to_hit = null
 	var best_note_diff = JUDGE_WINDOW_BREAK # 设置一个最大可接受的误差
 	# 遍历当前场景中所有的Note子节点
-	for node in get_children():
+	for i in get_child_count():
+		var node := get_child(i)
 		if node is Node3D and node.has_method("get_is_note"): # 创建一个get_is_note来识别Note
 			# 同一帧内已经被判过的物件要立刻排除：
 			# queue_free() 要到帧末才真正移除，两个按键在同一帧按下时

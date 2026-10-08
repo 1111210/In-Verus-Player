@@ -28,11 +28,22 @@ var speed_group: SpeedGroup = null
 # 是否已经被判定（判定后应立刻视为消失：queue_free 要到帧末才生效，
 # 同帧的另一个按键必须能去找下一个物件）
 var judged: bool = false
+# 隔帧计算的相位（远处物件不必每帧都重算位置/可见性，见 GameMain.view_due）
+var _view_phase: int = 0
+# 预计算的活跃窗口 [起, 止]：窗口之外本物件完全不参与逐帧循环（见 VisibleWindow）
+var _active_window: Vector2 = Vector2(-INF, INF)
 
 @onready var _piece_single: MeshInstance3D = $PieceSingle
 @onready var _piece_middle: MeshInstance3D = $PieceMiddle
 @onready var _piece_edge_left: MeshInstance3D = $PieceEdgeLeft
 @onready var _piece_edge_right: MeshInstance3D = $PieceEdgeRight
+
+
+func _ready() -> void:
+	var game = get_parent()
+	_view_phase = game.view_phase()
+	_active_window = game.schedule_activation(self, target_time, target_time, false,
+		game.ground_plane_y(lane_start, lane_end))
 
 
 func covers_lane(lane: int) -> bool:
@@ -71,12 +82,19 @@ func _add_piece(template: MeshInstance3D, xf: Transform3D) -> void:
 func _process(_delta):
 	var game = get_parent()
 	var current_time: float = game.song_position_sec
-	# 本物件所在轨道范围里最高的几何面：近端裁剪（画面下边界之外不画）按它算
-	var plane_y: float = game.ground_plane_y(lane_start, lane_end)
+	# 活跃窗口走完就彻底停掉（之后不会再有可见区间，也不会再需要判定）
+	if current_time > _active_window.y:
+		set_process(false)
+		return
 
 	# 位置：判定时刻落在判定线上，其它时刻按 D(t) = ∫_t^{t_judge} v du 反推。
 	# 与编辑器演示视图同一套算法 —— 变速时**已经在场上的物件**也会立刻重排。
-	position.z = game.z_for_time(target_time, speed_group)
+	# 可见时每帧算；远在轨道之外时隔帧算（判定仍然每帧跑，不会漏判）。
+	if game.view_due(visible, _view_phase):
+		# 本物件所在轨道范围里最高的几何面：近端裁剪（画面下边界之外不画）按它算
+		var plane_y: float = game.ground_plane_y(lane_start, lane_end)
+		position.z = game.z_for_time(target_time, speed_group)
+		visible = game.in_view(position.z, position.z, plane_y)
 
 	# 自动播放：到达判定线即判 Exact+（输入被忽略）
 	if game.is_autoplay():
@@ -85,7 +103,6 @@ func _process(_delta):
 			judged = true
 			queue_free()
 			return
-		visible = game.in_view(position.z, position.z, plane_y)
 		return
 
 	# 判定窗口结束后按**时间**回收
@@ -95,9 +112,6 @@ func _process(_delta):
 		judged = true
 		queue_free()
 		return
-
-	# 可见性：落在可视范围内才显示 —— 判定平面后方的物件照样显示
-	visible = game.in_view(position.z, position.z, plane_y)
 
 
 ## 飘字位置：键宽中心上方（多轨取范围中心）

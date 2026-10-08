@@ -14,6 +14,10 @@ var direction: int = 1            # 仅用于楔形朝向的视觉翻转
 var speed_group: SpeedGroup = null
 
 var judge: SlideJudge = null
+# 隔帧计算的相位（远处物件不必每帧都重算位置/可见性，见 GameMain.view_due）
+var _view_phase: int = 0
+# 预计算的活跃窗口 [起, 止]：窗口之外本物件完全不参与逐帧循环（见 VisibleWindow）
+var _active_window: Vector2 = Vector2(-INF, INF)
 
 # 滑键的横向区域（世界 x）：中心 ± 宽度/2
 var region_left: float = 0.0
@@ -21,6 +25,10 @@ var region_right: float = 0.0
 
 
 func _ready():
+	var game = get_parent()
+	_view_phase = game.view_phase()
+	_active_window = game.schedule_activation(self, target_time, target_time, false,
+		game.SKY_PLANE_Y)
 	# 给它一个独特的颜色
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.5, 0.5, 1.0, 0.7)
@@ -53,16 +61,22 @@ func on_swipe(from_x: float, to_x: float, now: float) -> void:
 func _process(_delta):
 	var game = get_parent()
 	var current_time: float = game.song_position_sec
+	# 活跃窗口走完就彻底停掉
+	if current_time > _active_window.y:
+		set_process(false)
+		return
 
-	# 位置：与单键、空域同一套速度组映射（判定时刻一定落在判定线上）
-	position.z = game.z_for_time(target_time, speed_group)
+	# 位置：与单键、空域同一套速度组映射（判定时刻一定落在判定线上）；
+	# 可见时每帧算，远在轨道之外时隔帧算（判定仍然每帧跑）
+	if game.view_due(visible, _view_phase):
+		position.z = game.z_for_time(target_time, speed_group)
+		visible = game.in_view(position.z, position.z, game.SKY_PLANE_Y)
 
 	# 自动播放：到达判定线即判 Exact+
 	if game.is_autoplay():
 		if current_time >= target_time:
 			_finish("Exact+")
 			return
-		visible = game.in_view(position.z, position.z, game.SKY_PLANE_Y)
 		return
 
 	# 吸附判定的等待结束 / 一直没滑到时限 -> 结算
@@ -70,9 +84,6 @@ func _process(_delta):
 	if verdict != "":
 		_finish(verdict)
 		return
-
-	# 可见性：与单键同一套判据（判定平面后方的物件照样显示）
-	visible = game.in_view(position.z, position.z, game.SKY_PLANE_Y)
 
 
 func region_intersects(low: float, high: float) -> bool:

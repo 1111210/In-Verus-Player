@@ -46,6 +46,10 @@ var _plane_y: float = 0.0
 var _clip_materials: Array[ShaderMaterial] = []
 # 已经写进材质的近端裁剪阈值（世界 z）
 var _clip_near_z: float = -INF
+# 隔帧计算的相位（远处物件不必每帧都重算位置/可见性，见 GameMain.view_due）
+var _view_phase: int = 0
+# 预计算的活跃窗口 [起, 止]：窗口之外本物件完全不参与逐帧循环（见 VisibleWindow）
+var _active_window: Vector2 = Vector2(-INF, INF)
 
 @onready var _piece_body_single: MeshInstance3D = $PieceBodySingle
 @onready var _piece_body_middle: MeshInstance3D = $PieceBodyMiddle
@@ -59,7 +63,10 @@ var _clip_near_z: float = -INF
 
 func _ready() -> void:
 	var game = get_parent()
+	_view_phase = game.view_phase()
 	_plane_y = game.ground_plane_y(lane_start, lane_end)
+	# 长按的可见范围用两端判定时刻（与 _process 里的 in_view 判据一致）
+	_active_window = game.schedule_activation(self, head_time, tail_time, false, _plane_y)
 	# 分片材质来自场景，但每个实例各复制一份：着色器里的 far_z 是常量，
 	# 近端裁剪阈值（near_z）则按本物件所在轨道的平面高度填写 —— 见 _update_near_clip
 	var far_z := game_far_z()
@@ -158,11 +165,17 @@ func covers_lane(lane: int) -> bool:
 func _process(_delta: float) -> void:
 	var game = get_parent()
 	var now: float = game.song_position_sec
+	# 活跃窗口走完就彻底停掉（延后判定由窗口里的 finish 收尾）
+	if now > _active_window.y:
+		set_process(false)
+		return
 
 	# 可见性优先：整条长按的 z 范围与可视范围不相交时，跳过每帧分片变换更新
-	var z_head_now: float = game.z_for_time(head_time, speed_group)
-	var z_tail_now: float = game.z_for_time(tail_time, speed_group)
-	visible = game.in_view(minf(z_head_now, z_tail_now), maxf(z_head_now, z_tail_now), _plane_y)
+	# （可见时每帧算；远在轨道之外时隔帧算 —— 判定逻辑不受影响，仍然每帧跑）
+	if game.view_due(visible, _view_phase):
+		var z_head_now: float = game.z_for_time(head_time, speed_group)
+		var z_tail_now: float = game.z_for_time(tail_time, speed_group)
+		visible = game.in_view(minf(z_head_now, z_tail_now), maxf(z_head_now, z_tail_now), _plane_y)
 	if visible:
 		_update_near_clip(game)
 		_update_pieces(game)
