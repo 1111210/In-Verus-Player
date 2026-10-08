@@ -204,9 +204,11 @@ func _slide(raw: Dictionary, converter, group: int) -> Array:
 	]
 
 
-## 编辑器归一化横坐标（0..1，参照合法区域）-> 播放器世界 x
+## 编辑器归一化横坐标（0..1，参照合法区域）-> 播放器世界 x。
+## **不做**范围限制：编辑器允许把装饰性物件摆到合法区之外（鼠标够不到），
+## 那是预期行为 —— 播放器要照样画出来，截断会让宽飘带/宽滑键看起来缺一块。
 func sky_x(norm_x: float) -> float:
-	return sky_left + clampf(norm_x, -0.5, 1.5) * (sky_right - sky_left)
+	return sky_left + norm_x * (sky_right - sky_left)
 
 
 func _resolve_audio(metadata: Dictionary, base_dir: String) -> String:

@@ -1,21 +1,24 @@
-[gd_scene load_steps=7 format=3 uid="uid://cot06li2a2sma"]
+[gd_scene format=3 uid="uid://cot06li2a2sma"]
 
 [ext_resource type="Script" uid="uid://nitij7ijk8c6" path="res://Scripts/note.gd" id="1_poybh"]
 [ext_resource type="Material" uid="uid://bptjjy7va2o33" path="res://Textures/tap_note.tres" id="2_wfx1k"]
 
+[sub_resource type="StandardMaterial3D" id="Material_key_multi"]
+albedo_color = Color(0.93, 0.96, 1, 1)
+
 [sub_resource type="StandardMaterial3D" id="Material_edge"]
-albedo_color = Color(0.82, 0.91, 1, 1)
+albedo_color = Color(0.3867185, 0.57930887, 0.90793175, 1)
 
 [sub_resource type="BoxMesh" id="Mesh_single"]
 material = ExtResource("2_wfx1k")
 size = Vector3(0.94, 0.05, 0.2)
 
 [sub_resource type="BoxMesh" id="Mesh_middle"]
-material = ExtResource("2_wfx1k")
+material = SubResource("Material_key_multi")
 size = Vector3(1, 0.05, 0.2)
 
 [sub_resource type="BoxMesh" id="Mesh_edge"]
-material = ExtResource("2_wfx1k")
+material = SubResource("Material_key_multi")
 size = Vector3(0.97, 0.05, 0.2)
 
 [sub_resource type="BoxMesh" id="Mesh_strip"]

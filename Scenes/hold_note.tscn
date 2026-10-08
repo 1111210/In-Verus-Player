@@ -1,4 +1,4 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene format=3]
 
 [ext_resource type="Script" path="res://Scripts/hold_note.gd" id="1_hold"]
 [ext_resource type="Shader" path="res://Scripts/clip_behind_line.gdshader" id="2_clip"]
@@ -15,9 +15,21 @@ shader_parameter/tint = Color(0.55, 0.75, 1, 0.95)
 shader_parameter/far_z = -50.0
 shader_parameter/near_z = 3.0
 
+[sub_resource type="ShaderMaterial" id="Material_body_multi"]
+shader = ExtResource("2_clip")
+shader_parameter/tint = Color(0.93, 0.96, 1, 0.75)
+shader_parameter/far_z = -50.0
+shader_parameter/near_z = 3.0
+
+[sub_resource type="ShaderMaterial" id="Material_head_multi"]
+shader = ExtResource("2_clip")
+shader_parameter/tint = Color(0.98, 0.99, 1, 0.95)
+shader_parameter/far_z = -50.0
+shader_parameter/near_z = 3.0
+
 [sub_resource type="ShaderMaterial" id="Material_edge"]
 shader = ExtResource("2_clip")
-shader_parameter/tint = Color(0.72, 0.88, 1, 0.95)
+shader_parameter/tint = Color(0.35, 0.58, 1, 0.95)
 shader_parameter/far_z = -50.0
 shader_parameter/near_z = 3.0
 
@@ -26,11 +38,11 @@ material = SubResource("Material_body")
 size = Vector3(0.94, 0.02, 1)
 
 [sub_resource type="BoxMesh" id="Mesh_body_middle"]
-material = SubResource("Material_body")
+material = SubResource("Material_body_multi")
 size = Vector3(1, 0.02, 1)
 
 [sub_resource type="BoxMesh" id="Mesh_body_edge"]
-material = SubResource("Material_body")
+material = SubResource("Material_body_multi")
 size = Vector3(0.97, 0.02, 1)
 
 [sub_resource type="BoxMesh" id="Mesh_head_single"]
@@ -38,11 +50,11 @@ material = SubResource("Material_head")
 size = Vector3(0.94, 0.02, 0.25)
 
 [sub_resource type="BoxMesh" id="Mesh_head_middle"]
-material = SubResource("Material_head")
+material = SubResource("Material_head_multi")
 size = Vector3(1, 0.02, 0.25)
 
 [sub_resource type="BoxMesh" id="Mesh_head_edge"]
-material = SubResource("Material_head")
+material = SubResource("Material_head_multi")
 size = Vector3(0.97, 0.02, 0.25)
 
 [sub_resource type="BoxMesh" id="Mesh_strip"]

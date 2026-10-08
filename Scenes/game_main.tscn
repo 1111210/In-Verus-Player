@@ -23,6 +23,9 @@ size = Vector3(8.16, 0.02, 0.04)
 [sub_resource type="BoxMesh" id="BoxMesh_6n8b6"]
 size = Vector3(5, 0.02, 0.04)
 
+[sub_resource type="BoxMesh" id="BoxMesh_side_line"]
+size = Vector3(1.5, 0.02, 0.04)
+
 [sub_resource type="PlaneMesh" id="PlaneMesh_12ds4"]
 material = ExtResource("1_me05n")
 size = Vector2(1.5, 50)
@@ -55,6 +58,14 @@ mesh = SubResource("BoxMesh_h337q")
 [node name="JudgementLine" type="MeshInstance3D" parent="Tracks" unique_id=2130900228]
 mesh = SubResource("BoxMesh_6n8b6")
 skeleton = NodePath("../..")
+
+[node name="SideJudgementLine0" type="MeshInstance3D" parent="Tracks" unique_id=1101100001]
+transform = Transform3D(0.8660254, 0.5, 0, -0.5, 0.8660254, 0, 0, 0, 1, -2.85, 0.375, 0)
+mesh = SubResource("BoxMesh_side_line")
+
+[node name="SideJudgementLine5" type="MeshInstance3D" parent="Tracks" unique_id=1101100002]
+transform = Transform3D(0.8660254, -0.5, 0, 0.5, 0.8660254, 0, 0, 0, 1, 2.85, 0.375, 0)
+mesh = SubResource("BoxMesh_side_line")
 
 [node name="Track0" type="MeshInstance3D" parent="Tracks" unique_id=1707621429]
 transform = Transform3D(0.8660254, 0.5, 0, -0.5, 0.8660254, 0, 0, 0, 1, -2.85, 0.375, -20)
