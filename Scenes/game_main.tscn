@@ -49,7 +49,7 @@ far = 200.0
 [node name="Tracks" type="Node" parent="." unique_id=2141414486]
 
 [node name="SkyJudgementLine" type="MeshInstance3D" parent="Tracks" unique_id=830293737]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.645, -0.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.675, 0)
 mesh = SubResource("BoxMesh_h337q")
 
 [node name="JudgementLine" type="MeshInstance3D" parent="Tracks" unique_id=2130900228]
@@ -97,7 +97,7 @@ pixel_size = 0.0075
 script = ExtResource("6_blpvf")
 
 [node name="SkyCursor" parent="." unique_id=495614101 instance=ExtResource("7_12ds4")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.645, -0.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.675, 0)
 
 [node name="TimeDisplay" type="Label3D" parent="." unique_id=1315287822]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2974324, 1.0551133, -0.1547594)

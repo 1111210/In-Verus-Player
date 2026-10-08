@@ -809,6 +809,49 @@ func lane_center_x(lane_start: int, lane_end: int) -> float:
 	return (TRACKS_X[lane_start] + TRACKS_X[lane_end]) * 0.5
 
 
+## 第 lane 轨的本地 x 乘多少 = 世界 x 偏移（侧轨是"先旋转 ∓30°、再把世界 x 拉 1.5 倍"，
+## 所以只有 cos 分量留在 x 上）。
+func lane_x_scale(lane: int) -> float:
+	return TRACKS_SCALE[lane] * cos(deg_to_rad(float(TRACKS_ROTATION[lane])))
+
+
+## 多轨按键里第 lane 轨分片应该覆盖的**世界 x**区间 [左, 右]：
+##   * 两端：各自轨道的**外边界**（本地 ±0.5，与轨道边线对齐）；
+##   * 内部：相邻两条轨道中心的**中点**。
+## 轨道平面宽 1，中间四轨间距 1.05 / 1.075，侧轨与中间轨之间还有更大空隙 ——
+## 按键分片如果只按"轨道宽度"摆，就会在每条轨道之间露出背景，
+## 看上去像被轨道边界切成好几块。按中点切开才能让相邻分片首尾相接。
+func lane_span_world(lane_start: int, lane_end: int, lane: int) -> Vector2:
+	var center := float(TRACKS_X[lane])
+	var half := 0.5 * lane_x_scale(lane)
+	var left := center - half
+	var right := center + half
+	if lane > lane_start:
+		left = (float(TRACKS_X[lane - 1]) + center) * 0.5
+	if lane < lane_end:
+		right = (center + float(TRACKS_X[lane + 1])) * 0.5
+	return Vector2(left, right)
+
+
+## 世界 x 区间 -> 第 lane 轨的**本地 x**区间（本地 ±0.5 = 该轨的左右外边界）
+func lane_local_span(lane: int, world_left: float, world_right: float) -> Vector2:
+	var k := lane_x_scale(lane)
+	var center := float(TRACKS_X[lane])
+	return Vector2((world_left - center) / k, (world_right - center) / k)
+
+
+## 把模板分片摆到本地 x 区间 [a, b]：模板自带的偏移 o 与网格宽度 W 一起按比例缩放，
+## 于是分片几何正好覆盖 [a, b]（边界色条是子节点，跟着一起缩放/平移，仍在最外侧）。
+## 单轨按键不走这里 —— 它保持模板原宽度（比轨道略窄）。
+func lane_piece_transform(template: MeshInstance3D, a: float, b: float) -> Transform3D:
+	var mesh := template.mesh as BoxMesh
+	var width: float = mesh.size.x if mesh != null else 1.0
+	var offset_x := template.transform.origin.x
+	var s: float = (b - a) / maxf(0.0001, width)
+	var shift: float = a - s * (offset_x - width * 0.5)
+	return Transform3D(Basis.from_scale(Vector3(s, 1.0, 1.0)), Vector3(shift, 0.0, 0.0)) * template.transform
+
+
 ## 本帧光标的横向移动 = 一次滑动；派发给所有"滑动区间与滑键区域相交"的滑键。
 ## 任意幅度都算（没有最小距离），一次滑动可以同时命中多个滑键。
 var _last_cursor_x: float = 0.0

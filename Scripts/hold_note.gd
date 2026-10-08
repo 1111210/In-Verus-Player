@@ -115,7 +115,9 @@ func _update_near_clip(game) -> void:
 func setup_lane() -> void:
 	var game = get_parent()
 	if lane_start == lane_end:
-		_add_piece(lane_start, game, _piece_body_single, _piece_head_single)
+		_add_piece(game, _piece_body_single, _piece_head_single,
+			game.lane_transform(lane_start) * _piece_body_single.transform,
+			game.lane_transform(lane_start) * _piece_head_single.transform)
 		return
 	for lane in range(lane_start, lane_end + 1):
 		var body: MeshInstance3D = _piece_body_middle
@@ -126,12 +128,18 @@ func setup_lane() -> void:
 		elif lane == lane_end:
 			body = _piece_body_edge_right
 			head = _piece_head_edge_right
-		_add_piece(lane, game, body, head)
+		var world: Vector2 = game.lane_span_world(lane_start, lane_end, lane)
+		var span: Vector2 = game.lane_local_span(lane, world.x, world.y)
+		var lane_xf: Transform3D = game.lane_transform(lane)
+		# 身体与头部用同一段世界 x 区间（头部宽 0.97/1.0，靠 lane_piece_transform 按各自宽度换算）
+		_add_piece(game, body, head,
+			lane_xf * game.lane_piece_transform(body, span.x, span.y),
+			lane_xf * game.lane_piece_transform(head, span.x, span.y))
 
 
 ## 复制身体 / 头部分片并摆到该轨道位置（分片自带偏移与边界色条一并带过去）
-func _add_piece(lane: int, game, body_piece: MeshInstance3D, head_piece: MeshInstance3D) -> void:
-	var lane_xf: Transform3D = game.lane_transform(lane)
+func _add_piece(game, body_piece: MeshInstance3D, head_piece: MeshInstance3D,
+		body_xf: Transform3D, head_xf: Transform3D) -> void:
 	var body := body_piece.duplicate() as MeshInstance3D
 	body.name = "Body"
 	body.visible = true
@@ -140,7 +148,7 @@ func _add_piece(lane: int, game, body_piece: MeshInstance3D, head_piece: MeshIns
 	head.visible = true
 	add_child(body)
 	add_child(head)
-	_pieces.append([lane_xf * body_piece.transform, lane_xf * head_piece.transform, body, head])
+	_pieces.append([body_xf, head_xf, body, head])
 
 
 func covers_lane(lane: int) -> bool:

@@ -44,7 +44,8 @@ func covers_lane(lane: int) -> bool:
 func setup_lane() -> void:
 	var game = get_parent()
 	if lane_start == lane_end:
-		_add_piece(_piece_single, game.lane_transform(lane_start))
+		# 单轨：保持模板原宽度（比轨道略窄），不做拉伸
+		_add_piece(_piece_single, game.lane_transform(lane_start) * _piece_single.transform)
 		return
 	for lane in range(lane_start, lane_end + 1):
 		var template: MeshInstance3D = _piece_middle
@@ -52,15 +53,18 @@ func setup_lane() -> void:
 			template = _piece_edge_left
 		elif lane == lane_end:
 			template = _piece_edge_right
-		_add_piece(template, game.lane_transform(lane))
+		var world: Vector2 = game.lane_span_world(lane_start, lane_end, lane)
+		var span: Vector2 = game.lane_local_span(lane, world.x, world.y)
+		_add_piece(template, game.lane_transform(lane)
+			* game.lane_piece_transform(template, span.x, span.y))
 
 
 ## 复制一个分片实体并摆到指定轨道位置（分片自带的偏移与边界色条一并带过去）
-func _add_piece(template: MeshInstance3D, lane_xf: Transform3D) -> void:
+func _add_piece(template: MeshInstance3D, xf: Transform3D) -> void:
 	var piece := template.duplicate() as MeshInstance3D
 	piece.name = "Piece"
 	piece.visible = true
-	piece.transform = lane_xf * template.transform
+	piece.transform = xf
 	add_child(piece)
 
 
