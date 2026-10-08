@@ -28,9 +28,3 @@ func _held_state(inside: bool) -> bool:
 
 func _danger_state(inside: bool) -> bool:
 	return inside
-
-
-## 还没到判定线（start_time 之前）一律用安全色：那段飘带不参与判定，
-## 玩家还没有"必须躲开"的义务，先闪危险色只会干扰判断。
-func _approach_color(_inside: bool) -> Color:
-	return color_safe

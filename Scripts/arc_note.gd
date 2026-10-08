@@ -28,7 +28,7 @@ var _finished: bool = false
 
 # 画面上"安全 / 危险"两种颜色（空域：在区域内 = 安全；禁区反过来）
 var color_safe := Color(0.3, 0.5, 1.0, 0.7)
-var color_danger := Color(0.3, 0.5, 1.0, 0.7)
+var color_danger := Color(0.0, 1.0, 0.0, 0.7)
 # 透明材质的绘制顺序：数值越大越后画（禁区压在同位置的空域之上，避免同深度互闪）
 var render_priority: int = 0
 
@@ -123,7 +123,9 @@ func _process(_delta):
 
 ## 鼠标此刻是否停在空域的左右边界之内
 func _is_inside(cursor_x: float, time: float) -> bool:
-	var bounds := get_boundaries_at_time(time)
+	# 超出 [start, end] 的时刻按最近的端点算：判定窗口之外用不到它，
+	# 但这样"还没开始时"的状态记录与配色都不会拿到 (0,0) 这种无效边界
+	var bounds := get_boundaries_at_time(clampf(time, start_time, end_time))
 	return cursor_x >= bounds.x and cursor_x <= bounds.y
 
 
@@ -144,10 +146,11 @@ func _danger_state(inside: bool) -> bool:
 	return not inside
 
 
-## 物件还没到判定线时的配色。空域照旧（在区域内 = 安全），禁区重写为恒安全色 ——
-## 还没轮到你躲避/保持的时候，不该先闪危险色干扰玩家。
+## 物件还没到判定线时的配色：一律安全色（空域与禁区同此）。
+## 那一段飘带不参与判定 —— 玩家还没有"保持 / 躲避"的义务，
+## 而且此时区域边界还没有意义，按鼠标位置着色只会先闪危险色干扰玩家。
 func _approach_color(inside: bool) -> Color:
-	return color_danger if _danger_state(inside) else color_safe
+	return color_safe
 
 
 # 采样时刻 = 关键点（宽度折点）+ 流速段边界（运动折点）。
