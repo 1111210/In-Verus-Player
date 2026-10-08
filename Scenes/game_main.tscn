@@ -1,14 +1,14 @@
-[gd_scene load_steps=16 format=3 uid="uid://dh606i2o7tyx3"]
+[gd_scene format=3 uid="uid://dh606i2o7tyx3"]
 
 [ext_resource type="Script" uid="uid://de6tbq0a6v3xj" path="res://Scripts/game_main.gd" id="1_ek0ft"]
 [ext_resource type="Material" uid="uid://c7djbnxpeasph" path="res://Textures/leftest_ground_tracks.tres" id="1_me05n"]
 [ext_resource type="Material" uid="uid://dagy7ggnajc6m" path="res://Textures/ground_tracks.tres" id="2_ek0ft"]
 [ext_resource type="Material" uid="uid://dduikhdoviq0d" path="res://Textures/rightest_ground_tracks.tres" id="3_blpvf"]
-[ext_resource type="AudioStream" uid="uid://cxku5gt3ncpp" path="res://Charts/Yual - AnoYozora.mp3" id="5_ikmlx"]
+[ext_resource type="AudioStream" uid="uid://cjby1i4l7a6cx" path="res://Charts/Yual - AnoYozora.mp3" id="5_ikmlx"]
 [ext_resource type="Script" uid="uid://c7jxwjv8m1aih" path="res://Scripts/score_display.gd" id="6_blpvf"]
 [ext_resource type="PackedScene" uid="uid://bg67a4jkycqkk" path="res://Scenes/sky_cursor.tscn" id="7_12ds4"]
 [ext_resource type="Script" uid="uid://cb6ok5i7tsmcd" path="res://Scripts/time_display.gd" id="8_ikmlx"]
-[ext_resource type="Script" path="res://Scripts/game_ui.gd" id="9_gameui"]
+[ext_resource type="Script" uid="uid://gtgfrwhi2rul" path="res://Scripts/game_ui.gd" id="9_gameui"]
 
 [sub_resource type="Environment" id="Environment_7ldut"]
 background_mode = 1
@@ -35,71 +35,71 @@ size = Vector2(1, 50)
 material = ExtResource("3_blpvf")
 size = Vector2(1.5, 50)
 
-[node name="GameMain" type="Node3D"]
+[node name="GameMain" type="Node3D" unique_id=2127568070]
 script = ExtResource("1_ek0ft")
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=945294073]
 environment = SubResource("Environment_7ldut")
 
-[node name="Camera3D" type="Camera3D" parent="."]
+[node name="Camera3D" type="Camera3D" parent="." unique_id=174419689]
 transform = Transform3D(1, 0, 0, 0, 0.8829476, 0.4694716, 0, -0.4694716, 0.8829476, 0, 3.5, 2.71)
 fov = 60.0
 far = 200.0
 
-[node name="Tracks" type="Node" parent="."]
+[node name="Tracks" type="Node" parent="." unique_id=2141414486]
 
-[node name="SkyJudgementLine" type="MeshInstance3D" parent="Tracks"]
+[node name="SkyJudgementLine" type="MeshInstance3D" parent="Tracks" unique_id=830293737]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.645, -0.5)
 mesh = SubResource("BoxMesh_h337q")
 
-[node name="JudgementLine" type="MeshInstance3D" parent="Tracks"]
+[node name="JudgementLine" type="MeshInstance3D" parent="Tracks" unique_id=2130900228]
 mesh = SubResource("BoxMesh_6n8b6")
 skeleton = NodePath("../..")
 
-[node name="Track0" type="MeshInstance3D" parent="Tracks"]
+[node name="Track0" type="MeshInstance3D" parent="Tracks" unique_id=1707621429]
 transform = Transform3D(0.8660254, 0.5, 0, -0.5, 0.8660254, 0, 0, 0, 1, -2.85, 0.375, -20)
 mesh = SubResource("PlaneMesh_12ds4")
 skeleton = NodePath("../Track2")
 
-[node name="Track1" type="MeshInstance3D" parent="Tracks"]
+[node name="Track1" type="MeshInstance3D" parent="Tracks" unique_id=2006215828]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.6, 0, -20)
 mesh = SubResource("PlaneMesh_me05n")
 skeleton = NodePath("../Track2")
 
-[node name="Track2" type="MeshInstance3D" parent="Tracks"]
+[node name="Track2" type="MeshInstance3D" parent="Tracks" unique_id=295277927]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.525, 0, -20)
 mesh = SubResource("PlaneMesh_me05n")
 
-[node name="Track3" type="MeshInstance3D" parent="Tracks"]
+[node name="Track3" type="MeshInstance3D" parent="Tracks" unique_id=278811428]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.525, 0, -20)
 mesh = SubResource("PlaneMesh_me05n")
 skeleton = NodePath("../Track2")
 
-[node name="Track4" type="MeshInstance3D" parent="Tracks"]
+[node name="Track4" type="MeshInstance3D" parent="Tracks" unique_id=932104560]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.6, 0, -20)
 mesh = SubResource("PlaneMesh_me05n")
 skeleton = NodePath("../Track2")
 
-[node name="Track5" type="MeshInstance3D" parent="Tracks"]
+[node name="Track5" type="MeshInstance3D" parent="Tracks" unique_id=129890739]
 transform = Transform3D(0.8660254, -0.5, 0, 0.5, 0.8660254, 0, 0, 0, 1, 2.85, 0.375, -20)
 mesh = SubResource("PlaneMesh_y0gf2")
 skeleton = NodePath("../Track2")
 
-[node name="MusicPlayer" type="AudioStreamPlayer" parent="."]
+[node name="MusicPlayer" type="AudioStreamPlayer" parent="." unique_id=322573144]
 stream = ExtResource("5_ikmlx")
 
-[node name="UI" type="CanvasLayer" parent="."]
+[node name="UI" type="CanvasLayer" parent="." unique_id=1537970974]
 script = ExtResource("9_gameui")
 
-[node name="ScoreDisplay" type="Label3D" parent="."]
+[node name="ScoreDisplay" type="Label3D" parent="." unique_id=435325375]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.8205142, 3.4637258, -1.2485552)
 pixel_size = 0.0075
 script = ExtResource("6_blpvf")
 
-[node name="SkyCursor" parent="." instance=ExtResource("7_12ds4")]
+[node name="SkyCursor" parent="." unique_id=495614101 instance=ExtResource("7_12ds4")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.645, -0.5)
 
-[node name="TimeDisplay" type="Label3D" parent="."]
+[node name="TimeDisplay" type="Label3D" parent="." unique_id=1315287822]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2974324, 1.0551133, -0.1547594)
 visible = false
 pixel_size = 0.0075
