@@ -95,6 +95,9 @@ var counts := {"Exact+": 0, "Exact": 0, "Near": 0, "Break": 0}
 var autoplay: bool = false
 var _first_note_time: float = 0.0
 var _silent_clock: bool = false
+# 音频时钟的两帧状态：用来发现"播放位置不动了"（设备/缓冲卡住）
+var _audio_clock: float = -1.0
+var _audio_stall: float = 0.0
 
 
 # 临时存放谱面数据
@@ -410,6 +413,11 @@ func _start_run() -> void:
 		_apply_chart(chart_info)
 	scroll_span_ms = DEFAULT_SCROLL_SPAN_MS / maxf(0.05, speed_multiplier)
 	_build_speed_groups()
+	# 时间边界要先算：物件的活跃窗口（schedule_window）依赖 _first_note_time /
+	# _last_note_time；同时把判定钟先退到预备起点，否则物件的 _ready 会拿上一局
+	# 残留的歌曲时间来判断"窗口是不是已经过去了"，把它们全部判成过期而永不渲染。
+	_compute_time_bounds()
+	song_position_sec = _first_note_time - LEAD_IN_SECONDS
 	_build_notes()
 	if bar_lines != null:
 		bar_lines.timing = timing
@@ -420,7 +428,6 @@ func _start_run() -> void:
 	chart_note_count = _count_objects()
 	# 一倍得分 = 1e8 / 总判定数量（_build_notes 时已经数好）
 	base_score = TOTAL_SCORE / float(judge_point_count)
-	_compute_time_bounds()
 
 	# 音频：谱面自带优先；没有就沿用场景里那首；都没有则用静默时钟
 	if use_builtin_chart:
@@ -435,6 +442,8 @@ func _start_run() -> void:
 	if _silent_clock:
 		song_position_sec = lead_in
 	else:
+		_audio_clock = -1.0
+		_audio_stall = 0.0
 		music_player.play()
 		music_player.seek(maxf(0.0, lead_in + audio_delay_ms / 1000.0))
 		song_position_sec = music_player.get_playback_position() - audio_delay_ms / 1000.0
@@ -608,13 +617,27 @@ func _process(delta):
 	
 	# 判定时钟 = 音频播放位置 − 音频延迟：
 	# 系统延迟越大，玩家听到的时间越晚，时钟就相应提前，判定才对得上听感。
-	if _silent_clock:
+	# 音频播完（或播放位置回退，比如流结束后归零）就改成按 delta 继续推进 ——
+	# 否则谱面比音频长时时钟会卡住，永远跑不到谱面结尾、进不了结算。
+	var follow_audio := not _silent_clock
+	if follow_audio:
+		var playback: float = music_player.get_playback_position() - audio_delay_ms / 1000.0
+		# 只在"音频确实在走、且没往回跳"时跟随它；否则视为音频已结束
+		if music_player.playing and playback + 0.05 >= song_position_sec:
+			if playback > _audio_clock + 1e-4:
+				_audio_clock = playback
+				_audio_stall = 0.0
+			else:
+				_audio_stall += delta
+			# 音频长时间不动（设备/缓冲卡住）也改用自己的时钟，免得整局停住
+			if _audio_stall > 0.5:
+				follow_audio = false
+			else:
+				song_position_sec = playback
+		else:
+			follow_audio = false
+	if not follow_audio:
 		song_position_sec += delta
-	else:
-		song_position_sec = music_player.get_playback_position() - audio_delay_ms / 1000.0
-		if not music_player.playing and song_position_sec > _first_note_time:
-			_finish_run()
-			return
 	# 谱面跑完（物件都过完）就进结算
 	if song_position_sec > _last_note_time + 1.5:
 		_finish_run()
