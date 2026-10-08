@@ -34,9 +34,15 @@ var color_danger := Color(1.0, 0.0, 0.0, 0.3)
 var render_priority: int = 0
 
 # 持续型物件的显示规则：**时间已经过去的部分不显示**（与编辑器演示视图一致）。
-# 所以网格每帧只覆盖 [当前时刻, 结束时刻]，按世界 z 裁剪做不到这件事 ——
-# 反向流速时"还没到"的一段会落在判定线靠近镜头的一侧，按 z 裁会整段消失。
+# 做法：网格**一次建好**覆盖整条飘带，顶点色里编码该顶点的采样时刻
+# （0..1 归一化到 [start, end]，R = 高 8 位、G = 低 8 位）；每帧只做两件事 ——
+#   1) 整块网格沿 z 刚性平移（z 映射对参考时刻是平移，精确，见 bar_lines.gd 同理）；
+#   2) 把"当前时刻"写进材质的 now_norm，着色器按顶点时刻丢掉已经过去的那一段。
+# 这样既不必每帧重建网格（省掉 SurfaceTool + 网格上传），
+# 也不会依赖世界 z 来判断"过没过"（反向流速时过去的一段在另一侧）。
 var _mesh_ref_time: float = INF
+# 归一化用：整条飘带的时长（顶点色编码 / 着色器解码都用它）
+var _mesh_span: float = 1.0
 # 已经写进材质的近端裁剪阈值（世界 z）；窗口尺寸变化时才重写
 var _clip_near_z: float = -INF
 
@@ -54,6 +60,9 @@ func _ready():
 		mesh_instance.material_override = mat
 	var game = get_parent()
 	_update_near_clip(game)              # 整条飘带都在空域平面上
+	if is_instance_valid(mesh_instance):
+		(mesh_instance.material_override as ShaderMaterial).set_shader_parameter("now_norm", -1.0)
+	_build_mesh()                        # 网格只在这里建一次
 	_state = StateTimeline.new()
 	if game.is_autoplay():
 		_state.record(start_time, true)      # 自动播放：一直视为"保持"
@@ -68,14 +77,11 @@ func _process(_delta):
 
 	# 可见性优先：整条飘带的 z 范围与可视范围不相交就直接跳过（省掉重建与判定渲染开销）。
 	# z 范围用"当前时刻 -> 结束"这一段算，因为时间过去的部分本来就不显示。
-	var z_near: float = game.z_for_time(current_time, speed_group)
+	var z_near: float = game.z_for_time(maxf(current_time, start_time), speed_group)
 	var z_far: float = game.z_for_time(end_time, speed_group)
 	visible = game.in_view(minf(z_near, z_far), maxf(z_near, z_far), game.SKY_PLANE_Y)
 	if visible:
-		_update_near_clip(game)
-		# 每帧按当前时刻重建：飘带只覆盖"时间还没到"的那一段（持续型物件按时间裁）
-		_rebuild_mesh(current_time, current_time)
-		position.z = 0.0
+		_update_clip(game, current_time)
 
 	# --- 判定：状态源 = 鼠标是否停在区域左右边界之内（禁区取反） ---
 	var cursor_x: float = game.sky_cursor.position.x
@@ -116,19 +122,18 @@ func _danger_state(inside: bool) -> bool:
 	return not inside
 
 
-# 采样时刻 = max(起始, from_time) 起的 关键点（宽度折点）+ 流速段边界（运动折点）。
+# 采样时刻 = 关键点（宽度折点）+ 流速段边界（运动折点）。
 # 两类折点之间轨迹是严格直线，所以这样构建的飘带是**精确**的，不是近似采样。
-# from_time 用来裁掉"时间已经过去"的那一段（按时间裁，与判定线在哪一侧无关）。
-func _sample_times(from_time: float) -> PackedFloat64Array:
-	var begin: float = maxf(start_time, from_time)
+# 起始/结束两条边一定在列表里（"已经过去"的那一段由着色器按顶点时刻裁掉）。
+func _sample_times() -> PackedFloat64Array:
 	var times := PackedFloat64Array()
-	times.append(begin)
+	times.append(start_time)
 	if speed_group != null:
-		for cut in speed_group.segment_starts_between(begin, end_time):
+		for cut in speed_group.segment_starts_between(start_time, end_time):
 			times.append(cut)
 	for kp in key_points:
 		var t := float(kp[0])
-		if t > begin + 1e-9 and t < end_time - 1e-9:
+		if t > start_time + 1e-9 and t < end_time - 1e-9:
 			times.append(t)
 	times.append(end_time)
 	times.sort()
@@ -139,14 +144,24 @@ func _sample_times(from_time: float) -> PackedFloat64Array:
 	return out
 
 
-# 核心！按参考时刻生成网格；只覆盖 [from_time, end_time] 这一段
-func _rebuild_mesh(reference_time: float, from_time: float) -> void:
+## 采样时刻 -> 顶点色编码（0..1 归一化到 [start, end]；R = 高 8 位、G = 低 8 位）。
+## 着色器解码是 (R*255*256 + G*255)/65535；编码/解码都是线性映射，
+## 于是两个顶点之间插值出来的时刻也是线性的 —— 裁剪边界和重建网格一样准。
+func time_code(t: float) -> Color:
+	var n := clampf((t - start_time) / _mesh_span, 0.0, 1.0)
+	var code := int(round(n * 65535.0))
+	return Color(float(code >> 8) / 255.0, float(code & 255) / 255.0, 0.0, 1.0)
+
+
+## 建网格：一次覆盖整条飘带 [start, end]（之后每帧只平移 + 改 now_norm）
+func _build_mesh() -> void:
 	if not is_instance_valid(mesh_instance):
 		print("RegionMesh node not found inside region scene!")
 		return
 	var game = get_parent()
-	_mesh_ref_time = reference_time
-	var times := _sample_times(from_time)
+	_mesh_ref_time = start_time
+	_mesh_span = maxf(0.0001, end_time - start_time)
+	var times := _sample_times()
 	var surface_tool := SurfaceTool.new()
 	surface_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 
@@ -155,24 +170,40 @@ func _rebuild_mesh(reference_time: float, from_time: float) -> void:
 		var t1: float = times[i + 1]
 		var bounds0 := get_boundaries_at_time(t0)
 		var bounds1 := get_boundaries_at_time(t1)
-		var z0: float = game.z_from_scroll_ms(game.scroll_ms(reference_time, t0, speed_group))
-		var z1: float = game.z_from_scroll_ms(game.scroll_ms(reference_time, t1, speed_group))
+		var z0: float = game.z_from_scroll_ms(game.scroll_ms(_mesh_ref_time, t0, speed_group))
+		var z1: float = game.z_from_scroll_ms(game.scroll_ms(_mesh_ref_time, t1, speed_group))
 
 		var v1 := Vector3(bounds0.x, 0.0, z0)
 		var v2 := Vector3(bounds0.y, 0.0, z0)
 		var v3 := Vector3(bounds1.x, 0.0, z1)
 		var v4 := Vector3(bounds1.y, 0.0, z1)
+		var c0 := time_code(t0)
+		var c1 := time_code(t1)
 
+		surface_tool.set_color(c0)
 		surface_tool.add_vertex(v1)
 		surface_tool.add_vertex(v2)
+		surface_tool.set_color(c1)
 		surface_tool.add_vertex(v3)
 
 		surface_tool.add_vertex(v3)
+		surface_tool.set_color(c0)
 		surface_tool.add_vertex(v2)
+		surface_tool.set_color(c1)
 		surface_tool.add_vertex(v4)
 
 	surface_tool.generate_normals()
 	mesh_instance.mesh = surface_tool.commit()
+
+
+## 每帧只更新：整块网格沿 z 的刚性平移 + 材质的"当前时刻"归一化值。
+## z(now, t) = z(ref, t) + z(now, ref)（z 映射是线性的），所以平移是精确的。
+func _update_clip(game, now: float) -> void:
+	position.z = game.z_for_time(_mesh_ref_time, speed_group)
+	_update_near_clip(game)
+	var mat = mesh_instance.material_override if is_instance_valid(mesh_instance) else null
+	if mat is ShaderMaterial:
+		(mat as ShaderMaterial).set_shader_parameter("now_norm", (now - start_time) / _mesh_span)
 
 
 func change_mesh_color(color):
