@@ -11,14 +11,15 @@ extends ArcNote
 ## 贴图/配色是空域的红色版本：
 ##   * 区域外（安全）-> 暗红半透明；
 ##   * 区域内（危险）-> 亮红、更不透明；
-## 并且以更高的 render_priority 后画，和同位置的空域重叠时两种半透明颜色
+## 并且放在**禁区图层**（比空域高一层，但仍在滑键之下）：和同位置的空域重叠时
+## 两种半透明颜色
 ## 正常叠加（blend_mix），不会互相闪烁或盖死。
 
 
 func _ready():
 	color_safe = Color(0.8, 0.13, 0.13, 0.7)      # 安全（待在区域外）
 	color_danger = Color(0.8, 0.13, 0.13, 0.7)     # 危险（停在区域内）
-	render_priority = 1
+	note_layer = get_parent().LAYER_FORBIDDEN      # 压在空域之上（两者可以同位置重叠）
 	super._ready()
 
 

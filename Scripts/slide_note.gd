@@ -33,6 +33,8 @@ func _ready():
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.5, 0.5, 1.0, 0.7)
 	mat.transparency = StandardMaterial3D.TRANSPARENCY_ALPHA
+	# 滑键是最上层物件（与编辑器图层一致）
+	mat.render_priority = game.layer_priority(game.LAYER_SLIDE)
 	mesh_instance.material_override = mat
 	# 区域由摆放时的 x 与 scale.x（= 宽度 × 方向）决定
 	var half_width: float = absf(scale.x) * 0.5

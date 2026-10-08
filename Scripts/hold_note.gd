@@ -72,6 +72,9 @@ func _ready() -> void:
 	# 分片材质来自场景，但每个实例各复制一份：着色器里的 far_z 是常量，
 	# 近端裁剪阈值（near_z）则按本物件所在轨道的平面高度填写 —— 见 _update_near_clip
 	var far_z := game_far_z()
+	# 绘制顺序与编辑器一致：多轨长按在下、单轨长按在上；同层里跨的轨道越多越先画
+	var layer: int = game.LAYER_SINGLE_HOLD if lane_start == lane_end else game.LAYER_MULTI_HOLD
+	var priority: int = game.layer_priority(layer, lane_end - lane_start + 1)
 	var copies: Dictionary = {}
 	for piece in [_piece_body_single, _piece_body_middle, _piece_body_edge_left,
 			_piece_body_edge_right, _piece_head_single, _piece_head_middle,
@@ -91,6 +94,7 @@ func _ready() -> void:
 		if not copies.has(key):
 			var mat := source.duplicate() as ShaderMaterial
 			mat.set_shader_parameter("far_z", far_z)
+			mat.render_priority = priority
 			copies[key] = mat
 			_clip_materials.append(mat)
 		node.material_override = copies[key]

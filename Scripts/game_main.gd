@@ -75,6 +75,32 @@ const VIEW_UPDATE_STRIDE := 3
 # 一倍得分基准：满分 1e8 按**本谱面的总判定数量**均分
 const TOTAL_SCORE := 100000000.0
 
+# ---------------------------------------------------------------- 绘制顺序
+## 物件图层：与编辑器 In Verus 的 model/notes.py::layer_rank 一一对应，
+## 自下而上 = 多轨长按 < 单轨长按 < 多轨单键 < 单轨单键 < 空域 < 禁区 < 滑键。
+## （编辑器里空域与禁区同层，这里按需求把禁区放在空域**之上**，滑键仍是最上层。）
+const LAYER_MULTI_HOLD := 0
+const LAYER_SINGLE_HOLD := 1
+const LAYER_MULTI_TAP := 2
+const LAYER_SINGLE_TAP := 3
+const LAYER_REGION := 4
+const LAYER_FORBIDDEN := 5
+const LAYER_SLIDE := 6
+## 每个图层占用的优先级区间宽度（要大于"同层内跨轨道数"的取值数）
+const LAYER_PRIORITY_STRIDE := 8
+## 同层内的排序与编辑器一致：多轨物件**跨的轨道越多越先画**（越靠下层），
+## 这样窄物件不会被宽物件压住。
+const LANE_SPAN_MAX := 6
+
+
+## 图元材质的 transparent render_priority：数值越大越靠上层。
+## lane_span = 物件跨的轨道数（1~6；空域/禁区/滑键这类不占轨道的填 0）。
+func layer_priority(layer: int, lane_span: int = 0) -> int:
+	var span_term := LANE_SPAN_MAX
+	if lane_span > 0:
+		span_term = LANE_SPAN_MAX - clampi(lane_span, 1, LANE_SPAN_MAX)
+	return layer * LAYER_PRIORITY_STRIDE + span_term
+
 # --- 运行状态 ---
 enum Mode { MENU, PLAYING, RESULT }
 var mode: int = Mode.MENU

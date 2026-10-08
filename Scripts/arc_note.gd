@@ -28,9 +28,9 @@ var _finished: bool = false
 
 # 画面上"安全 / 危险"两种颜色（空域：在区域内 = 安全；禁区反过来）
 var color_safe := Color(0.3, 0.5, 1.0, 0.7)
-var color_danger := Color(0.0, 1.0, 0.0, 0.7)
-# 透明材质的绘制顺序：数值越大越后画（禁区压在同位置的空域之上，避免同深度互闪）
-var render_priority: int = 0
+var color_danger := Color(0.3, 0.5, 1.0, 0.7)
+# 本物件所在图层（见 GameMain 的 LAYER_* 常量，与编辑器图层顺序一致）
+var note_layer: int = -1
 
 # 持续型物件的显示规则：**时间已经过去的部分不显示**（与编辑器演示视图一致）。
 # 做法：网格**一次建好**覆盖整条飘带，顶点色里编码该顶点的采样时刻
@@ -62,7 +62,9 @@ func _ready():
 	mat.shader = CLIP_SHADER
 	mat.set_shader_parameter("tint", color_safe)
 	mat.set_shader_parameter("far_z", float(get_parent().NOTE_SPAWN_Z))
-	mat.render_priority = render_priority
+	if note_layer < 0:
+		note_layer = game.LAYER_REGION           # 默认：空域层（禁区在子类里改成禁区层）
+	mat.render_priority = game.layer_priority(note_layer)
 	if is_instance_valid(mesh_instance):
 		mesh_instance.material_override = mat
 	_update_near_clip(game)              # 整条飘带都在空域平面上

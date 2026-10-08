@@ -32,6 +32,10 @@ var judged: bool = false
 var _view_phase: int = 0
 # 预计算的活跃窗口 [起, 止]：窗口之外本物件完全不参与逐帧循环（见 VisibleWindow）
 var _active_window: Vector2 = Vector2(-INF, INF)
+# 本物件在绘制顺序里的名次（见 GameMain.layer_priority：数值越大越靠上层）
+var _draw_order: int = 0
+# 每提升一名，分片沿 y 抬高一点点（只用于不透明单键的重叠决胜，肉眼不可见）
+const DRAW_ORDER_EPS := 0.0001
 
 @onready var _piece_single: MeshInstance3D = $PieceSingle
 @onready var _piece_middle: MeshInstance3D = $PieceMiddle
@@ -42,6 +46,8 @@ var _active_window: Vector2 = Vector2(-INF, INF)
 func _ready() -> void:
 	var game = get_parent()
 	_view_phase = game.view_phase()
+	var layer: int = game.LAYER_SINGLE_TAP if lane_start == lane_end else game.LAYER_MULTI_TAP
+	_draw_order = game.layer_priority(layer, lane_end - lane_start + 1)
 	_active_window = game.schedule_activation(self, target_time, target_time, false,
 		game.ground_plane_y(lane_start, lane_end))
 
@@ -80,6 +86,10 @@ func _add_piece(template: MeshInstance3D, xf: Transform3D) -> void:
 	var piece := template.duplicate() as MeshInstance3D
 	piece.name = "Piece"
 	piece.visible = true
+	# 单键是不透明的：render_priority 对不透明物体无效，重叠（非法谱面）时只能靠
+	# 深度决胜。这里按图层顺序加一点点 y 偏移（0.0001 量级，肉眼不可见），
+	# 让"单轨压在多轨之上、同层里跨得越多越靠下"与编辑器一致。
+	xf.origin.y += float(_draw_order) * DRAW_ORDER_EPS
 	piece.transform = xf
 	add_child(piece)
 
