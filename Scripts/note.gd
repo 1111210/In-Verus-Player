@@ -50,6 +50,11 @@ func covers_lane(lane: int) -> bool:
 	return lane >= lane_start and lane <= lane_end
 
 
+## 本物件贡献的判定数量（单键 / 多轨按键：1 个）
+func judgement_point_count() -> int:
+	return 1
+
+
 ## 轨道摆放（由 GameMain 在 add_child 之后调用，需要读父节点的轨道表）。
 ## 本节点自身只承担 z（下落位置），横向/倾斜都在复制出来的分片变换里。
 func setup_lane() -> void:

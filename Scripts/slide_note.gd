@@ -90,6 +90,11 @@ func region_intersects(low: float, high: float) -> bool:
 	return high >= region_left and low <= region_right
 
 
+## 本物件贡献的判定数量（滑键：1 个）
+func judgement_point_count() -> int:
+	return 1
+
+
 func is_judged() -> bool:
 	return judge != null and judge.finalized
 

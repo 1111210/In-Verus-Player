@@ -24,7 +24,6 @@ var key_points: Array # [ [时间点, 左边界, 右边界,插值], ... ]
 # 判定：与长按同一套区间机制，但"按键按下"换成"鼠标停在区域内"，且没有开头点击判定
 var judge: IntervalJudge = null
 var _state: StateTimeline = null
-var _interval_share: float = 0.0
 var _finished: bool = false
 
 # 画面上"安全 / 危险"两种颜色（空域：在区域内 = 安全；禁区反过来）
@@ -75,7 +74,6 @@ func _ready():
 		_state.record(start_time, true)      # 自动播放：一直视为"保持"
 	judge = IntervalJudge.new()
 	judge.setup(game.judgement_intervals(start_time, end_time), start_time, false)
-	_interval_share = game.base_note_score() / maxf(1.0, float(judge.intervals.size()))
 
 
 func _process(_delta):
@@ -105,7 +103,7 @@ func _process(_delta):
 			_state.record(current_time, held)
 	var popup_position := Vector3(cursor_x, game.SKY_PLANE_Y + 0.35, -0.5)
 	for entry in judge.step(current_time, _state):
-		game.add_interval_score(entry[1], _interval_share, popup_position)
+		game.add_interval_score(entry[1], game.base_note_score(), popup_position)
 	if game.is_autoplay():
 		change_mesh_color(color_safe)        # 自动播放恒为"安全"配色
 	else:
@@ -115,7 +113,7 @@ func _process(_delta):
 	if not _finished and current_time >= end_time:
 		_finished = true
 		for entry in judge.finish(current_time, _state):
-			game.add_interval_score(entry[1], _interval_share, popup_position)
+			game.add_interval_score(entry[1], game.base_note_score(), popup_position)
 		queue_free()
 		return
 
@@ -123,6 +121,13 @@ func _process(_delta):
 func _is_inside(cursor_x: float, time: float) -> bool:
 	var bounds := get_boundaries_at_time(time)
 	return cursor_x >= bounds.x and cursor_x <= bounds.y
+
+
+## 本物件贡献的判定数量（空域 / 禁区：每个判定区间 1 个，没有开头点击）
+func judgement_point_count() -> int:
+	if judge == null:
+		return 0
+	return judge.intervals.size()
 
 
 ## 判定用的"保持"状态：空域 = 鼠标在区域内；禁区重写为取反

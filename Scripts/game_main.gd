@@ -12,6 +12,9 @@ var song_position_sec: float = 0.0
 var is_playing: bool = false
 # 分数
 var scores = 0
+# 一个判定点的"一倍得分" = TOTAL_SCORE / 本谱面总判定数量（每局开始前算好）
+var base_score: float = 0.0
+var judge_point_count: int = 0
 # 判定窗口
 const JUDGE_WINDOW_EXACT_PLUS = 0.025
 const JUDGE_WINDOW_EXACT = 0.050
@@ -69,6 +72,8 @@ const NEAR_CLIP_SAFETY := 0.02
 # 大谱面里绝大多数物件都远在轨道之外，这一项能省掉一大半每帧遍历开销；
 # 已经可见的物件仍然每帧都算（不闪、不迟）。
 const VIEW_UPDATE_STRIDE := 3
+# 一倍得分基准：满分 1e8 按**本谱面的总判定数量**均分
+const TOTAL_SCORE := 100000000.0
 
 # --- 运行状态 ---
 enum Mode { MENU, PLAYING, RESULT }
@@ -413,6 +418,8 @@ func _start_run() -> void:
 	counts = {"Exact+": 0, "Exact": 0, "Near": 0, "Break": 0}
 	score_display.scores = 0
 	chart_note_count = _count_objects()
+	# 一倍得分 = 1e8 / 总判定数量（_build_notes 时已经数好）
+	base_score = TOTAL_SCORE / float(judge_point_count)
 	_compute_time_bounds()
 
 	# 音频：谱面自带优先；没有就沿用场景里那首；都没有则用静默时钟
@@ -450,7 +457,7 @@ func _finish_run() -> void:
 	music_player.stop()
 	mode = Mode.RESULT
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	ui.show_result(int(scores), counts, chart_note_count, autoplay)
+	ui.show_result(int(round(scores)), counts, chart_note_count, autoplay)
 	get_tree().paused = true
 
 
@@ -683,9 +690,14 @@ func z_for_time(judge_time: float, group: SpeedGroup = null) -> float:
 ## 反向流速下物件会从镜头一侧进入、甚至先后进出多次，用"提前 N 秒生成"
 ## 这种与位置无关的规则无法覆盖（会把十几秒后的物件提前拖到镜头前）。
 func _build_notes():
+	# 顺便数出本谱面的总判定数量（判定点）——分数基准 = 1e8 / 这个数。
+	# 直接按谱面数据算，不去数场景里的节点：清场用的是 queue_free（帧末才生效），
+	# 数节点会把上一局残留的物件也数进去。
+	judge_point_count = 0
 	for entry in chart_data:
 		# 单轨: [时刻, 轨道] / [时刻, 轨道, 速度组]
 		# 多轨: [时刻, 起始轨, 结束轨, 速度组]
+		judge_point_count += 1                    # 单键 / 多轨按键都只有 1 个判定点
 		if entry.size() >= 4:
 			spawn_note(entry[0], int(entry[1]), int(entry[2]), group_of(entry[3]))
 		else:
@@ -693,17 +705,25 @@ func _build_notes():
 	for entry in hold_chart_data:
 		# 单轨: [起始, 轨道, 时长] / [起始, 轨道, 时长, 速度组]
 		# 多轨: [起始, 起始轨, 结束轨, 时长, 速度组]
+		var hold_head := float(entry[0])
+		var hold_tail := hold_head + (float(entry[3]) if entry.size() >= 5 else float(entry[2]))
+		# 长按 = 开头点击 1 个 + 每个判定区间 1 个
+		judge_point_count += 1 + judgement_intervals(hold_head, hold_tail).size()
 		if entry.size() >= 5:
 			spawn_hold(entry[0], int(entry[1]), int(entry[2]), entry[3], group_of(entry[4]))
 		else:
 			spawn_hold(entry[0], int(entry[1]), int(entry[1]), entry[2],
 				group_of(entry[3] if entry.size() > 3 else 0))
 	for entry in arc_chart_data:
+		judge_point_count += judgement_intervals(float(entry[0]), float(entry[1])).size()
 		spawn_arc(entry, group_of(entry[3] if entry.size() > 3 else 0))
 	for entry in forbidden_chart_data:
+		judge_point_count += judgement_intervals(float(entry[0]), float(entry[1])).size()
 		spawn_forbidden(entry, group_of(entry[3] if entry.size() > 3 else 0))
 	for entry in slide_chart_data:
+		judge_point_count += 1                    # 滑键也是 1 个判定点
 		spawn_slide(entry, group_of(entry[4] if entry.size() > 4 else 0))
+	judge_point_count = maxi(1, judge_point_count)
 
 ## 某个平面（y = plane_y）在画面上"还能看到"的最近 z：投影正好落到画面下边界的 z。
 ## 比它更靠近摄像机的部分一定在画面之外，可以裁掉。按 (平面高度, 窗口尺寸) 缓存。
@@ -825,20 +845,20 @@ func spawn_slide(slide_data, group: SpeedGroup = null):
 
 
 func add_score(judgement: String, position: Vector3):
-	var base_score = 100000000 / 239 # 假设总物量是239
 	if counts.has(judgement):
 		counts[judgement] = int(counts[judgement]) + 1
+	# 计分：Exact+ = 1 倍 + 1 分附加分，Exact = 1 倍，Near = 0.5 倍，Break = 0
 	match judgement:
 		"Exact+":
-			scores += base_score + 1
+			scores += base_score + 1.0
 		"Exact":
 			scores += base_score
 		"Near":
-			scores += base_score * 0.4
+			scores += base_score * 0.5
 		"Break":
 			# Break 不加分
 			pass
-	score_display.scores = int(scores)
+	score_display.scores = int(round(scores))
 	# --- 生成判定文本特效 ---
 	show_judgement_popup(judgement, position)
 
@@ -989,24 +1009,24 @@ func judgement_intervals(head_sec: float, tail_sec: float) -> Array:
 	return out
 
 
-## 一个物件的满分基准（单键 / 滑键 Exact+ 的分数）
+## 一个判定点的"一倍得分" = 1e8 / 本谱面总判定数量（见 _count_judgement_points）
 func base_note_score() -> float:
-	return 100000000.0 / 239.0
+	return base_score
 
 
-## 区间判定结算（长按 / 空域共用）：每个判定点拿该物件基础分的 1/N
-## （Exact+ / Exact 全额、Near 四成、Break 零分），并立即弹出飘字
+## 区间判定结算（长按 / 空域共用）：每个判定点与单键同权
+## （Exact+ = 1 倍 + 1 分附加分、Exact = 1 倍、Near = 0.5 倍、Break = 0），并立即弹出飘字
 func add_interval_score(verdict: String, interval_share: float, position: Vector3 = Vector3.ZERO) -> void:
 	if counts.has(verdict):
 		counts[verdict] = int(counts[verdict]) + 1
 	match verdict:
 		"Exact+":
-			scores += interval_share
+			scores += interval_share + 1.0
 		"Exact":
 			scores += interval_share
 		"Near":
-			scores += interval_share * 0.4
-	score_display.scores = int(scores)
+			scores += interval_share * 0.5
+	score_display.scores = int(round(scores))
 	show_judgement_popup(verdict, position)
 
 
@@ -1014,6 +1034,11 @@ func add_interval_score(verdict: String, interval_share: float, position: Vector
 func show_judgement_popup(judgement: String, position: Vector3) -> void:
 	var judgement_instance = JUDGEMENT_DISPLAY_SCENE.instantiate()
 	judgement_instance.position = position
+	# 自动播放：飘字统一显示 autoplay（分数照常累计）
+	if autoplay:
+		add_child(judgement_instance)
+		judgement_instance.show_judgement("autoplay", Color.WHITE)
+		return
 	var display_color := Color.WHITE
 	match judgement:
 		"Exact+":
@@ -1067,7 +1092,7 @@ func judge_press(track_num):
 		best_note_to_hit.visible = false
 		best_note_to_hit.queue_free()
 		# 更新分数
-		score_display.scores = int(scores)
+		score_display.scores = int(round(scores))
 
 
 func _unhandled_input(event):

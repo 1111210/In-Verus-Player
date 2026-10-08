@@ -13,6 +13,8 @@ signal menu_pressed()
 const PANEL_WIDTH := 560.0
 # 编辑器里自带的两个示例谱面（路径由 GameMain 解析）
 const EXAMPLE_LABELS := ["demo", "test"]
+# 结算界面里判定数量的显示顺序（与 score_display / counts 的键一致）
+const COUNT_ORDER := ["Exact+", "Exact", "Near", "Break"]
 
 var _root: Control
 var _start_panel: PanelContainer
@@ -23,7 +25,9 @@ var _autoplay_check: CheckBox
 var _start_button: Button
 var _hint_label: Label
 var _result_score: Label
-var _result_counts: Label
+var _result_meta: Label
+# 每种判定各一行（"Exact+：12" 之类；自动播放时显示 autoplay）
+var _result_rows: Dictionary = {}
 var _file_dialog: FileDialog
 
 var _chosen_path: String = ""
@@ -56,18 +60,17 @@ func show_result(score: int, counts: Dictionary, note_count: int, autoplay: bool
 	_root.visible = true
 	_start_panel.visible = false
 	_result_panel.visible = true
-	_result_score.text = "分数  %09d" % score
-	if autoplay:
-		# 自动播放不统计真实判定数量
-		_result_counts.text = "物量 %d\n判定：autoplay" % note_count
-	else:
-		_result_counts.text = "物量 %d\nExact+ %d    Exact %d    Near %d    Break %d" % [
-			note_count,
-			int(counts.get("Exact+", 0)),
-			int(counts.get("Exact", 0)),
-			int(counts.get("Near", 0)),
-			int(counts.get("Break", 0)),
-		]
+	# 分数照常显示；自动播放时每种判定数量都显示 autoplay
+	_result_score.text = "分数  %d" % score
+	_result_meta.text = "物量 %d" % note_count
+	for verdict in COUNT_ORDER:
+		var label: Label = _result_rows.get(verdict)
+		if label == null:
+			continue
+		if autoplay:
+			label.text = "%s：autoplay" % verdict
+		else:
+			label.text = "%s：%d" % [verdict, int(counts.get(verdict, 0))]
 
 
 ## 选好谱面后由 GameMain 回填状态（不展示谱面内容，只决定能不能开始）
@@ -99,7 +102,14 @@ func set_autoplay(enabled: bool) -> void:
 
 ## 结算界面上显示的文本（自测用）
 func result_text() -> String:
-	return _result_counts.text
+	var parts := PackedStringArray()
+	parts.append(_result_score.text)
+	parts.append(_result_meta.text)
+	for verdict in COUNT_ORDER:
+		var label: Label = _result_rows.get(verdict)
+		if label != null:
+			parts.append(label.text)
+	return "\n".join(parts)
 
 
 # ------------------------------------------------------------------ 搭建
@@ -212,11 +222,22 @@ func _build_result_panel() -> void:
 	var box := _make_panel("ResultPanel")
 	_result_panel = box.get_parent().get_parent() as PanelContainer
 	box.add_child(_title("结算", 40))
-	_result_score = _title("分数  000000000", 28)
+	_result_score = _title("分数  0", 32)
 	box.add_child(_result_score)
-	_result_counts = Label.new()
-	_result_counts.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_result_counts)
+	_result_meta = _title("物量 0", 14)
+	box.add_child(_result_meta)
+
+	# 每种判定一行
+	var counts_box := VBoxContainer.new()
+	counts_box.add_theme_constant_override("separation", 4)
+	for verdict in COUNT_ORDER:
+		var label := Label.new()
+		label.text = "%s：0" % verdict
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.add_theme_font_size_override("font_size", 20)
+		counts_box.add_child(label)
+		_result_rows[verdict] = label
+	box.add_child(counts_box)
 
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 12)
@@ -225,7 +246,7 @@ func _build_result_panel() -> void:
 	retry.text = "重来一次"
 	retry.pressed.connect(func(): retry_pressed.emit())
 	var back := Button.new()
-	back.text = "返回开始界面"
+	back.text = "返回主菜单"
 	back.pressed.connect(func(): menu_pressed.emit())
 	buttons.add_child(retry)
 	buttons.add_child(back)

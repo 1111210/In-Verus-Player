@@ -31,7 +31,6 @@ var speed_group: SpeedGroup = null
 
 var judge: IntervalJudge = null
 
-var _interval_share: float = 0.0
 var _finished: bool = false
 # 多轨：各轨按键状态合成出的"范围内是否至少一条按住"
 var _multi_state: StateTimeline = null
@@ -103,8 +102,6 @@ func _ready() -> void:
 		_auto_state.record(head_time, true)
 	judge = IntervalJudge.new()
 	judge.setup(game.judgement_intervals(head_time, tail_time), head_time, true)
-	# 计分：开头点击占 1 份，主体每个判定区间各占 1 份，合计与一个单键的满分相同
-	_interval_share = game.base_note_score() / maxf(1.0, float(judge.intervals.size() + 1))
 
 
 func game_far_z() -> float:
@@ -167,6 +164,13 @@ func covers_lane(lane: int) -> bool:
 	return lane >= lane_start and lane <= lane_end
 
 
+## 本物件贡献的判定数量：开头点击 1 个 + 每个判定区间 1 个
+func judgement_point_count() -> int:
+	if judge == null:
+		return 1
+	return judge.intervals.size() + 1
+
+
 func _process(_delta: float) -> void:
 	var game = get_parent()
 	var now: float = game.song_position_sec
@@ -190,13 +194,13 @@ func _process(_delta: float) -> void:
 	var popup_position := Vector3(game.lane_center_x(lane_start, lane_end),
 		game.TRACKS_Y[lane_start] + 0.3, -0.5)
 	for entry in judge.step(now, history):
-		game.add_interval_score(entry[1], _interval_share, popup_position)
+		game.add_interval_score(entry[1], game.base_note_score(), popup_position)
 
 	# 长按结束：所有延后判定立即收尾（按当前松手时长给判定）
 	if not _finished and now >= tail_time:
 		_finished = true
 		for entry in judge.finish(now, history):
-			game.add_interval_score(entry[1], _interval_share, popup_position)
+			game.add_interval_score(entry[1], game.base_note_score(), popup_position)
 		queue_free()
 		return
 
