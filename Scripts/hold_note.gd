@@ -78,7 +78,9 @@ func _ready() -> void:
 			_piece_body_edge_right, _piece_head_single, _piece_head_middle,
 			_piece_head_edge_left, _piece_head_edge_right,
 			_piece_body_edge_left.get_node_or_null("Strip"),
-			_piece_body_edge_right.get_node_or_null("Strip")]:
+			_piece_body_edge_right.get_node_or_null("Strip"),
+			_piece_head_edge_left.get_node_or_null("Strip"),
+			_piece_head_edge_right.get_node_or_null("Strip")]:
 		var node := piece as MeshInstance3D
 		if node == null:
 			continue

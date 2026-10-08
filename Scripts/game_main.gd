@@ -863,10 +863,13 @@ func track_history(track: int) -> StateTimeline:
 	return track_keys[track]
 
 
-## 第 lane 轨的摆放（单键/长按原本把这三个量直接写到节点上；多轨时改为烘焙进网格）
+## 第 lane 轨的摆放（单键/长按原本把这三个量直接写到节点上；多轨时改为烘焙进网格）。
+## 侧轨是"先把本地 x 拉 1.5 倍、再绕 z 转 ∓30°"—— 缩放必须在**本地**做（先缩放后旋转），
+## 这样分片才与倾斜的侧轨平行。若反过来按世界 x 缩放，分片会被剪切：内端会浮在轨道上方，
+## 侧轨与中间轨的接缝处出现台阶，多轨按键看起来接不上。
 func lane_basis(lane: int) -> Basis:
-	var basis := Basis(Vector3(0.0, 0.0, 1.0), deg_to_rad(float(TRACKS_ROTATION[lane])))
-	return basis.scaled(Vector3(TRACKS_SCALE[lane], 1.0, 1.0))
+	var rotation := Basis(Vector3(0.0, 0.0, 1.0), deg_to_rad(float(TRACKS_ROTATION[lane])))
+	return rotation * Basis.from_scale(Vector3(TRACKS_SCALE[lane], 1.0, 1.0))
 
 
 func lane_transform(lane: int, z: float = 0.0) -> Transform3D:
