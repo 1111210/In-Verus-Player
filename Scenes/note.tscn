@@ -1,4 +1,4 @@
-[gd_scene load_steps=9 format=3 uid="uid://cot06li2a2sma"]
+[gd_scene load_steps=7 format=3 uid="uid://cot06li2a2sma"]
 
 [ext_resource type="Script" uid="uid://nitij7ijk8c6" path="res://Scripts/note.gd" id="1_poybh"]
 [ext_resource type="Material" uid="uid://bptjjy7va2o33" path="res://Textures/tap_note.tres" id="2_wfx1k"]
@@ -49,36 +49,4 @@ mesh = SubResource("Mesh_edge")
 
 [node name="Strip" type="MeshInstance3D" parent="PieceEdgeRight"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.455, 0, 0)
-mesh = SubResource("Mesh_strip")
-
-[node name="Lane0" type="MeshInstance3D" parent="."]
-visible = false
-mesh = SubResource("Mesh_single")
-
-[node name="Lane1" type="MeshInstance3D" parent="."]
-visible = false
-mesh = SubResource("Mesh_single")
-
-[node name="Lane2" type="MeshInstance3D" parent="."]
-visible = false
-mesh = SubResource("Mesh_single")
-
-[node name="Lane3" type="MeshInstance3D" parent="."]
-visible = false
-mesh = SubResource("Mesh_single")
-
-[node name="Lane4" type="MeshInstance3D" parent="."]
-visible = false
-mesh = SubResource("Mesh_single")
-
-[node name="Lane5" type="MeshInstance3D" parent="."]
-visible = false
-mesh = SubResource("Mesh_single")
-
-[node name="StripSlotLeft" type="MeshInstance3D" parent="."]
-visible = false
-mesh = SubResource("Mesh_strip")
-
-[node name="StripSlotRight" type="MeshInstance3D" parent="."]
-visible = false
 mesh = SubResource("Mesh_strip")
