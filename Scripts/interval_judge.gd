@@ -106,7 +106,10 @@ func finish(now: float, history: StateTimeline) -> Array:
 func _judge_head(now: float, out: Array) -> void:
 	if head_judged:
 		return
-	var press_time := _history.first_press_between(head_time - HEAD_WINDOW, head_time + HEAD_WINDOW)
+	# 只看**已经发生**的按下（窗口右端不超过 now）：自动播放的合成时间线里事件
+	# 直接标在 head_time，不这样限制的话会在物件到达判定线之前就把它判掉。
+	var press_time := _history.first_press_between(head_time - HEAD_WINDOW,
+		minf(head_time + HEAD_WINDOW, now))
 	if press_time < 0.0:
 		# 开头必须有**一次落在 ±300ms 窗口内**的按下才算命中；
 		# 更早按下并一直按住不算（头部判 Break，主体区间仍照常判定）
