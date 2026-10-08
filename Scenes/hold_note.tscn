@@ -1,10 +1,90 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://Scripts/hold_note.gd" id="1_hold"]
+[ext_resource type="Shader" path="res://Scripts/clip_behind_line.gdshader" id="2_clip"]
+
+[sub_resource type="ShaderMaterial" id="Material_body"]
+shader = ExtResource("2_clip")
+shader_parameter/tint = Color(0.42, 0.62, 1, 0.75)
+shader_parameter/far_z = -50.0
+
+[sub_resource type="ShaderMaterial" id="Material_head"]
+shader = ExtResource("2_clip")
+shader_parameter/tint = Color(0.55, 0.75, 1, 0.95)
+shader_parameter/far_z = -50.0
+
+[sub_resource type="ShaderMaterial" id="Material_edge"]
+shader = ExtResource("2_clip")
+shader_parameter/tint = Color(0.72, 0.88, 1, 0.95)
+shader_parameter/far_z = -50.0
+
+[sub_resource type="BoxMesh" id="BoxMesh_body"]
+material = SubResource("Material_body")
+size = Vector3(1, 0.02, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_head"]
+material = SubResource("Material_head")
+size = Vector3(1, 0.02, 0.25)
+
+[sub_resource type="BoxMesh" id="BoxMesh_edge"]
+material = SubResource("Material_edge")
+size = Vector3(0.14, 0.02, 1)
 
 [node name="HoldNote" type="Node3D"]
 script = ExtResource("1_hold")
 
-[node name="HoldBody" type="MeshInstance3D" parent="."]
+[node name="Body0" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_body")
 
-[node name="HoldHead" type="MeshInstance3D" parent="."]
+[node name="Body1" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_body")
+
+[node name="Body2" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_body")
+
+[node name="Body3" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_body")
+
+[node name="Body4" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_body")
+
+[node name="Body5" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_body")
+
+[node name="Head0" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_head")
+
+[node name="Head1" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_head")
+
+[node name="Head2" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_head")
+
+[node name="Head3" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_head")
+
+[node name="Head4" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_head")
+
+[node name="Head5" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_head")
+
+[node name="EdgeLeft" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_edge")
+
+[node name="EdgeRight" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("BoxMesh_edge")

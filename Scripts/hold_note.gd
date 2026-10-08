@@ -3,24 +3,27 @@ extends Node3D
 
 ## 地面长按（单轨 / 多轨）：头部（短方块）+ 身体（沿轨道的长条）。
 ##
-## 位置与空域同一套映射：z = NOTE_SPAWN_Z · D(now→t) / span，
-## 所以变速、多速度组、反向流速都自动成立；已经判过的那一段由着色器裁掉。
-## 判定交给 IntervalJudge（每半拍一个判定区间；开头点击 + 主体区间）。
+## 渲染与单轨单键同一套做法：**场景里预置了 6 条轨道 ×（身体 / 头部）+ 左右边界**
+## 的真实 MeshInstance3D 分片，脚本只按轨道范围摆放、并按头尾时刻拉伸身体：
+##   * 身体分片用一个"深度 1"的长方体，沿 z 缩放 = 头到尾的距离；
+##   * 头部立方体摆在头部时刻的位置；
+##   * 多轨时最左/最右轨道的外侧各显示一条亮边界，内部交界不画
+##     （所以"并排的两条单轨长按"与"一条多轨长按"能区分开）。
+## 已经判过的那一段由 clip_behind_line 着色器按世界 z 裁掉。
 ##
-## 多轨：几何同多轨按键 —— 逐轨烘焙长条，并在整条长按的**最外侧两条边**各加一条
-## 高亮边界条（内部交界不画）。单轨长按没有边界条，所以"并排的两条单轨长按"与
-## "一条两轨长按"在画面上可以区分开。侧轨只会出现在两端，只需要边界那种画法。
-## 判定：范围内**任意一条轨道**按住即算保持，允许中途换轨 ——
+## 判定交给 IntervalJudge（每半拍一个判定区间；开头点击 + 主体区间）。
+## 多轨长按：范围内**任意一条轨道**按住即算保持，允许中途换轨 ——
 ## 只有"范围内没有任何轨道处于按下状态"才算一次松手。
 
-const CLIP_SHADER: Shader = preload("res://Scripts/clip_behind_line.gdshader")
-const BODY_TINT := Color(0.42, 0.62, 1.0, 0.75)
-const HEAD_TINT := Color(0.55, 0.75, 1.0, 0.95)
-const EDGE_TINT := Color(0.72, 0.88, 1.0, 0.95)   # 多轨长按的左右边界（比主体亮）
-const EDGE_WIDTH := 0.14                          # 边界条宽度（轨道局部单位）
+const LANE_COUNT := 6
+# 边界分片中心在轨道局部坐标里的位置（外缘与轨道外缘对齐）
+const EDGE_OFFSET := 0.5 - 0.07
+# 头部方块在 z 方向的厚度（与 hold_note.tscn 里 BoxMesh_head 的尺寸一致）
+const HEAD_DEPTH := 0.25
 
-@onready var body_mesh: MeshInstance3D = $HoldBody
-@onready var head_mesh: MeshInstance3D = $HoldHead
+@onready var _bodies: Array = [$Body0, $Body1, $Body2, $Body3, $Body4, $Body5]
+@onready var _heads: Array = [$Head0, $Head1, $Head2, $Head3, $Head4, $Head5]
+@onready var _edges: Array = [$EdgeLeft, $EdgeRight]
 
 # 轨道范围（含两端）；track = lane_start
 var lane_start: int = 0
@@ -30,45 +33,23 @@ var head_time: float = 0.0
 var tail_time: float = 0.0
 var speed_group: SpeedGroup = null
 
-# 局部坐标下的键宽（单轨时节点 scale.x 由 GameMain 按轨道设置）
-var half_width: float = 0.5
-# 头部方块在 z 方向的厚度
-var head_depth: float = 0.25
-
 var judge: IntervalJudge = null
 
-var _mesh_ref_time: float = INF
-var _mesh_segment_index: int = -1
 var _interval_share: float = 0.0
 var _finished: bool = false
-var _body_material: ShaderMaterial = null
-var _head_material: ShaderMaterial = null
-var _edge_material: ShaderMaterial = null
 # 多轨：各轨按键状态合成出的"范围内是否至少一条按住"
 var _multi_state: StateTimeline = null
 # 自动播放：从头部起一直"按住"
 var _auto_state: StateTimeline = null
-# 多轨时把轨道几何烘焙进网格（节点自身不带轨道变换）
-var _bake_lane: bool = false
 
 
 func _ready() -> void:
-	_body_material = ShaderMaterial.new()
-	_body_material.shader = CLIP_SHADER
-	_body_material.set_shader_parameter("tint", BODY_TINT)
-	_body_material.set_shader_parameter("far_z", game_far_z())
-	_head_material = ShaderMaterial.new()
-	_head_material.shader = CLIP_SHADER
-	_head_material.set_shader_parameter("tint", HEAD_TINT)
-	_head_material.set_shader_parameter("far_z", game_far_z())
-	_edge_material = ShaderMaterial.new()
-	_edge_material.shader = CLIP_SHADER
-	_edge_material.set_shader_parameter("tint", EDGE_TINT)
-	_edge_material.set_shader_parameter("far_z", game_far_z())
-	if is_instance_valid(body_mesh):
-		body_mesh.material_override = _body_material
-	if is_instance_valid(head_mesh):
-		head_mesh.material_override = _head_material
+	# 分片材质来自场景；着色器里的 far_z 与 NOTE_SPAWN_Z 保持一致（常量，设一次即可）
+	var far_z := game_far_z()
+	for piece in _bodies + _heads + _edges:
+		var mat := (piece as MeshInstance3D).mesh.surface_get_material(0)
+		if mat is ShaderMaterial:
+			(mat as ShaderMaterial).set_shader_parameter("far_z", far_z)
 
 	_multi_state = StateTimeline.new()
 	var game = get_parent()
@@ -87,34 +68,29 @@ func game_far_z() -> float:
 
 ## 轨道摆放（由 GameMain 在 add_child 之后调用）
 func setup_lane() -> void:
-	var game = get_parent()
-	if lane_start == lane_end:
-		position.x = game.TRACKS_X[lane_start]
-		position.y = game.TRACKS_Y[lane_start]
-		scale.x = game.TRACKS_SCALE[lane_start]
-		rotation_degrees.z = game.TRACKS_ROTATION[lane_start]
-		return
-	# 多轨：几何烘焙进网格，节点不带轨道变换；材质改为逐 surface 指定
-	_bake_lane = true
-	if is_instance_valid(body_mesh):
-		body_mesh.material_override = null
+	var multi := lane_end > lane_start
+	for lane in LANE_COUNT:
+		var on := lane >= lane_start and lane <= lane_end
+		(_bodies[lane] as MeshInstance3D).visible = on
+		(_heads[lane] as MeshInstance3D).visible = on
+	for edge in _edges:
+		(edge as MeshInstance3D).visible = multi
+
+
+func covers_lane(lane: int) -> bool:
+	return lane >= lane_start and lane <= lane_end
 
 
 func _process(_delta: float) -> void:
 	var game = get_parent()
 	var now: float = game.song_position_sec
-	var index: int = 0
-	if speed_group != null:
-		index = speed_group.segment_index_at(now)
-	if index != _mesh_segment_index or _mesh_ref_time > now:
-		_rebuild_mesh(now)
-		_mesh_segment_index = index
-	position.z = game.z_from_scroll_ms(game.scroll_ms(now, _mesh_ref_time, speed_group))
+
+	_update_pieces(game)
 
 	# --- 判定 ---
 	var history := _judge_history(game, now)
-	# 飘字位置：轨道范围中心上方（与单键一致）
-	var popup_position := Vector3(game.lane_center_x(lane_start, lane_end), game.TRACKS_Y[lane_start] + 0.3, -0.5)
+	var popup_position := Vector3(game.lane_center_x(lane_start, lane_end),
+		game.TRACKS_Y[lane_start] + 0.3, -0.5)
 	for entry in judge.step(now, history):
 		game.add_interval_score(entry[1], _interval_share, popup_position)
 
@@ -132,12 +108,37 @@ func _process(_delta: float) -> void:
 	visible = game.in_view(minf(z_head, z_tail), maxf(z_head, z_tail))
 
 
+## 按当前歌曲时间摆放各分片：身体沿 z 拉伸，头部贴在头部时刻
+func _update_pieces(game) -> void:
+	var z_head: float = game.z_for_time(head_time, speed_group)
+	var z_tail: float = game.z_for_time(tail_time, speed_group)
+	var z_lo: float = minf(z_head, z_tail)
+	var z_hi: float = maxf(z_head, z_tail)
+	var length: float = maxf(0.01, z_hi - z_lo)
+	var mid: float = (z_lo + z_hi) * 0.5
+	var multi := lane_end > lane_start
+	for lane in LANE_COUNT:
+		if not covers_lane(lane):
+			continue
+		var lane_xf: Transform3D = game.lane_transform(lane)
+		(_bodies[lane] as MeshInstance3D).transform = lane_xf * Transform3D(
+			Basis().scaled(Vector3(1.0, 1.0, length)), Vector3(0.0, 0.0, mid))
+		(_heads[lane] as MeshInstance3D).transform = lane_xf * Transform3D(
+			Basis(), Vector3(0.0, 0.0, z_head + HEAD_DEPTH * 0.5))
+	if multi:
+		for i in 2:
+			var lane: int = lane_start if i == 0 else lane_end
+			var sign_x: float = -1.0 if i == 0 else 1.0
+			(_edges[i] as MeshInstance3D).transform = game.lane_transform(lane) * Transform3D(
+				Basis().scaled(Vector3(1.0, 1.0, length)), Vector3(sign_x * EDGE_OFFSET, 0.0, mid))
+
+
 ## 判定用的状态时间线：
+##  * 自动播放：一直保持；
 ##  * 单轨：直接用该轨的按键时间线（按键事件精确到时刻）；
 ##  * 多轨：把"范围内是否至少有一条轨道按下"合成成一条时间线 ——
 ##    中途换轨不会产生"松开"，只有全部松开才算一次松手。
 func _judge_history(game, now: float) -> StateTimeline:
-	# 自动播放：一直保持 -> 开头点击与每个区间都会判 Exact+
 	if game.is_autoplay():
 		return _auto_state
 	if lane_start == lane_end:
@@ -150,92 +151,3 @@ func _judge_history(game, now: float) -> StateTimeline:
 	if _multi_state.state_at(now) != held:
 		_multi_state.record(now, held)
 	return _multi_state
-
-
-## 采样时刻 = 头 / 尾 + 之间的流速段边界（折点），这样长条是精确的
-func _sample_times() -> PackedFloat64Array:
-	var times := PackedFloat64Array()
-	times.append(head_time)
-	if speed_group != null:
-		for cut in speed_group.segment_starts_between(head_time, tail_time):
-			times.append(cut)
-	times.append(tail_time)
-	times.sort()
-	var out := PackedFloat64Array()
-	for t in times:
-		if out.is_empty() or absf(out[out.size() - 1] - t) > 1e-9:
-			out.append(t)
-	return out
-
-
-## 局部点 -> 网格坐标：单轨时节点带轨道变换，这里直接用局部坐标；
-## 多轨时把该轨的变换烘焙进来（侧轨的倾斜与加宽随之生效）
-func _point(lane: int, local_x: float, z_local: float) -> Vector3:
-	if not _bake_lane:
-		return Vector3(local_x, 0.0, z_local)
-	return get_parent().lane_transform(lane) * Vector3(local_x, 0.0, z_local)
-
-
-func _add_ribbon(surface: SurfaceTool, lane: int, x0: float, x1: float, times: PackedFloat64Array) -> void:
-	var game = get_parent()
-	for i in range(times.size() - 1):
-		var z0: float = game.z_from_scroll_ms(game.scroll_ms(_mesh_ref_time, times[i], speed_group))
-		var z1: float = game.z_from_scroll_ms(game.scroll_ms(_mesh_ref_time, times[i + 1], speed_group))
-		surface.add_vertex(_point(lane, x0, z0))
-		surface.add_vertex(_point(lane, x1, z0))
-		surface.add_vertex(_point(lane, x0, z1))
-		surface.add_vertex(_point(lane, x0, z1))
-		surface.add_vertex(_point(lane, x1, z0))
-		surface.add_vertex(_point(lane, x1, z1))
-
-
-func _rebuild_mesh(reference_time: float) -> void:
-	var game = get_parent()
-	_mesh_ref_time = reference_time
-	var times := _sample_times()
-
-	# --- 身体 ---
-	if is_instance_valid(body_mesh):
-		if not _bake_lane:
-			# 单轨：一条长条，节点带轨道变换
-			var surface := SurfaceTool.new()
-			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-			_add_ribbon(surface, lane_start, -half_width, half_width, times)
-			surface.generate_normals()
-			body_mesh.mesh = surface.commit()
-		else:
-			# 多轨：逐轨长条 + 最外侧两条边界条（两个 surface，各自材质）
-			var body := SurfaceTool.new()
-			body.begin(Mesh.PRIMITIVE_TRIANGLES)
-			for lane in range(lane_start, lane_end + 1):
-				_add_ribbon(body, lane, -half_width, half_width, times)
-			var edge := SurfaceTool.new()
-			edge.begin(Mesh.PRIMITIVE_TRIANGLES)
-			for lane in [lane_start, lane_end]:
-				var sign_x := -1.0 if lane == lane_start else 1.0
-				_add_ribbon(edge, lane, sign_x * half_width, sign_x * (half_width - EDGE_WIDTH), times)
-			var mesh := ArrayMesh.new()
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, body.commit_to_arrays())
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, edge.commit_to_arrays())
-			mesh.surface_set_material(0, _body_material)
-			mesh.surface_set_material(1, _edge_material)
-			body_mesh.mesh = mesh
-
-	# --- 头部：贴着长条起点的小方块（朝判定线方向有厚度） ---
-	if is_instance_valid(head_mesh):
-		var surface_head := SurfaceTool.new()
-		surface_head.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var z0h: float = game.z_from_scroll_ms(game.scroll_ms(reference_time, head_time, speed_group))
-		var z1h := z0h + head_depth
-		var head_lanes: Array = [lane_start] if not _bake_lane else range(lane_start, lane_end + 1)
-		for lane in head_lanes:
-			surface_head.add_vertex(_point(lane, -half_width, z0h))
-			surface_head.add_vertex(_point(lane, half_width, z0h))
-			surface_head.add_vertex(_point(lane, -half_width, z1h))
-			surface_head.add_vertex(_point(lane, -half_width, z1h))
-			surface_head.add_vertex(_point(lane, half_width, z0h))
-			surface_head.add_vertex(_point(lane, half_width, z1h))
-		surface_head.generate_normals()
-		head_mesh.mesh = surface_head.commit()
-
-	position.z = 0.0

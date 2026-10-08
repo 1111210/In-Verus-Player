@@ -4,17 +4,18 @@ extends Node3D
 
 ## 地面单键 / 多轨按键。
 ##
-## 单轨：与原来一致 —— 场景里一个 BoxMesh，轨道变换写在节点上。
-## 多轨：把每条轨道的方块**烘焙进一份网格**（侧轨的 ±30° 倾斜与 1.5 倍宽也随之烘焙），
-##       并在整条按键的**最外侧两条边**各加一条高亮边界条：
-##         左边界（最左轨的外边缘） / 中间（各轨主体） / 右边界（最右轨的外边缘）
-##       内部轨道交界处不画边界，所以"一条多轨按键"与"并排的几条单轨按键"
-##       在画面上能一眼区分（前者只有两条外边界，后者每条都有自己的边界）。
-##       侧轨只可能出现在两端，所以它只需要边界那一种画法。
-## 判定：与单轨完全一致，只是**按下范围内任意一条轨道**都算命中（covers_lane）。
+## 渲染与单轨完全一致：**场景里预置了 6 个轨道分片 + 左右两个边界分片**，
+## 每个分片都是真实的 MeshInstance3D（网格与材质都在 note.tscn 里），
+## 脚本只按轨道范围摆放它们（节点变换），不再在程序里生成几何体。
+##   * 单轨：只显示那一条轨道的分片（= 原来的单键外观）；
+##   * 多轨：显示范围内的所有轨道分片，并在最左/最右轨道的外侧各显示一条亮边界；
+##     内部交界处没有边界，所以"一条多轨按键"与"并排的单轨按键"能区分开。
+##
+## 判定：与单轨完全一致，只是**按下范围内任意一条轨道**都算命中。
 
-const EDGE_TINT := Color(0.82, 0.91, 1.0, 1.0)   # 多轨按键的左右边界（比主体亮）
-const EDGE_WIDTH := 0.16                          # 边界条宽度（轨道局部单位）
+const LANE_COUNT := 6
+# 边界分片中心在轨道局部坐标里的位置（让它的外缘与轨道外缘对齐）
+const EDGE_OFFSET := 0.5 - 0.08
 
 # 这个Note应该被击中的时间（秒）
 var target_time: float = 0.0
@@ -28,52 +29,33 @@ var speed_group: SpeedGroup = null
 # 同帧的另一个按键必须能去找下一个物件）
 var judged: bool = false
 
-@onready var mesh_instance: MeshInstance3D = $MeshInstance3D
+@onready var _lane_pieces: Array = [$Lane0, $Lane1, $Lane2, $Lane3, $Lane4, $Lane5]
+@onready var _edge_left: MeshInstance3D = $EdgeLeft
+@onready var _edge_right: MeshInstance3D = $EdgeRight
 
 
 func covers_lane(lane: int) -> bool:
 	return lane >= lane_start and lane <= lane_end
 
 
-## 轨道摆放（由 GameMain 在 add_child 之后调用，需要读父节点的轨道表）
+## 轨道摆放（由 GameMain 在 add_child 之后调用，需要读父节点的轨道表）。
+## 本节点自身只承担 z（下落位置），横向/倾斜/加宽都交给各分片的变换。
 func setup_lane() -> void:
 	var game = get_parent()
-	if lane_start == lane_end:
-		position.x = game.TRACKS_X[lane_start]
-		position.y = game.TRACKS_Y[lane_start]
-		scale.x = game.TRACKS_SCALE[lane_start]
-		rotation_degrees.z = game.TRACKS_ROTATION[lane_start]
-		return
-	_build_multi_lane_mesh(game)
-
-
-func _build_multi_lane_mesh(game) -> void:
-	var base: Mesh = mesh_instance.mesh
-	var body := SurfaceTool.new()
-	body.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for lane in range(lane_start, lane_end + 1):
-		body.append_from(base, 0, game.lane_transform(lane))
-
-	var edge := SurfaceTool.new()
-	edge.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var edge_box := BoxMesh.new()
-	edge_box.size = Vector3(EDGE_WIDTH, 0.09, 0.24)
-	for lane in [lane_start, lane_end]:
-		var sign_x := -1.0 if lane == lane_start else 1.0
-		# 贴着该轨外侧边缘（局部 ±0.5）放一条亮边
-		var local_x := sign_x * (0.5 - EDGE_WIDTH * 0.5)
-		edge.append_from(edge_box, 0, game.lane_transform(lane) * Transform3D(Basis(), Vector3(local_x, 0.0, 0.0)))
-
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, body.commit_to_arrays())
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, edge.commit_to_arrays())
-	var body_material: Material = base.surface_get_material(0)
-	if body_material != null:
-		mesh.surface_set_material(0, body_material)
-	var edge_material := StandardMaterial3D.new()
-	edge_material.albedo_color = EDGE_TINT
-	mesh.surface_set_material(1, edge_material)
-	mesh_instance.mesh = mesh
+	for lane in LANE_COUNT:
+		var piece: MeshInstance3D = _lane_pieces[lane]
+		var on := covers_lane(lane)
+		piece.visible = on
+		if on:
+			piece.transform = game.lane_transform(lane)
+	var multi := lane_end > lane_start
+	_edge_left.visible = multi
+	_edge_right.visible = multi
+	if multi:
+		_edge_left.transform = game.lane_transform(lane_start) * Transform3D(
+			Basis(), Vector3(-EDGE_OFFSET, 0.0, 0.0))
+		_edge_right.transform = game.lane_transform(lane_end) * Transform3D(
+			Basis(), Vector3(EDGE_OFFSET, 0.0, 0.0))
 
 
 func _process(_delta):
@@ -81,32 +63,35 @@ func _process(_delta):
 	var current_time: float = game.song_position_sec
 
 	# 位置：判定时刻落在判定线上，其它时刻按 D(t) = ∫_t^{t_judge} v du 反推。
-	# 与编辑器演示视图同一套算法 —— 变速时**已经在场上的物件**也会立刻重排，
-	# 不再是"每个物件各自按固定速度积分"。
+	# 与编辑器演示视图同一套算法 —— 变速时**已经在场上的物件**也会立刻重排。
 	position.z = game.z_for_time(target_time, speed_group)
 
 	# 自动播放：到达判定线即判 Exact+（输入被忽略）
 	if game.is_autoplay():
 		if current_time >= target_time:
-			game.add_score("Exact+", Vector3(global_position.x, global_position.y + 0.3, -0.5))
+			game.add_score("Exact+", _popup_position(game))
 			judged = true
 			queue_free()
 			return
 		visible = game.in_view(position.z, position.z)
 		return
 
-	# 判定窗口结束后按**时间**回收（原来用"飘过判定线多远"判断，
-	# 那个标准会随流速变化而失准，也无法处理反向流速）。
+	# 判定窗口结束后按**时间**回收
 	if current_time > target_time + game.JUDGE_WINDOW_BREAK:
 		print("Break!")
-		game.add_score("Break", Vector3(global_position.x, global_position.y, 0))
+		game.add_score("Break", _popup_position(game))
 		judged = true
 		queue_free()
 		return
 
-	# 可见性：落在可视范围内才显示 —— 判定平面**后方**（已经越过判定线、
-	# 还在迟按窗口内）的物件照样显示；跑到镜头外或还在轨道尽头之外就不显示。
+	# 可见性：落在可视范围内才显示 —— 判定平面后方的物件照样显示
 	visible = game.in_view(position.z, position.z)
+
+
+## 飘字位置：键宽中心上方（多轨取范围中心）
+func _popup_position(game) -> Vector3:
+	return Vector3(game.lane_center_x(lane_start, lane_end),
+		game.TRACKS_Y[lane_start] + 0.3, -0.5)
 
 
 func get_is_note() -> bool:
