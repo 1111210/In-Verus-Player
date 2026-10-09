@@ -492,7 +492,8 @@ func _finish_run() -> void:
 	music_player.stop()
 	mode = Mode.RESULT
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	ui.show_result(int(round(scores)), counts, chart_note_count, autoplay)
+	ui.show_result(int(round(scores)), counts, chart_note_count, autoplay,
+		judge_point_count, base_score)
 	get_tree().paused = true
 
 

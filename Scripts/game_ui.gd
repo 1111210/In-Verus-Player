@@ -26,6 +26,8 @@ var _start_button: Button
 var _hint_label: Label
 var _result_score: Label
 var _result_meta: Label
+# 结算最下面一行：把分数怎么来的摊开（各档合计 / 一倍得分 / Exact+ 附加分），方便对账
+var _result_footer: Label
 # 每种判定各一行（"Exact+：12" 之类；自动播放时显示 autoplay）
 var _result_rows: Dictionary = {}
 var _file_dialog: FileDialog
@@ -56,21 +58,34 @@ func show_playing() -> void:
 	_result_panel.visible = false
 
 
-func show_result(score: int, counts: Dictionary, note_count: int, autoplay: bool = false) -> void:
+func show_result(score: int, counts: Dictionary, note_count: int, autoplay: bool = false,
+		judge_points: int = 0, one_x: float = 0.0) -> void:
 	_root.visible = true
 	_start_panel.visible = false
 	_result_panel.visible = true
 	# 分数照常显示；自动播放时每种判定数量都显示 autoplay
 	_result_score.text = "分数  %d" % score
-	_result_meta.text = "物量 %d" % note_count
+	# 「物件」是谱面里的物件个数；「判定点」才是各档判定数量的合计，
+	# 也是一倍得分的分母（长按 = 开头 + 每个判定区间，空域/禁区 = 每个判定区间）
+	_result_meta.text = "物件 %d ・ 判定点 %d" % [note_count, judge_points]
+	var counted_total := 0
 	for verdict in COUNT_ORDER:
 		var label: Label = _result_rows.get(verdict)
 		if label == null:
 			continue
+		counted_total += int(counts.get(verdict, 0))
 		if autoplay:
 			label.text = "%s：autoplay" % verdict
 		else:
 			label.text = "%s：%d" % [verdict, int(counts.get(verdict, 0))]
+	# 对账用的一行：各档合计、一倍得分、Exact+ 附加分
+	var bonus := int(counts.get("Exact+", 0))
+	if autoplay:
+		_result_footer.text = "判定点 %d（全部 autoplay，按 Exact+ 计分）・1 倍分 %.2f ・附加分 +%d" % [
+			judge_points, one_x, bonus]
+	else:
+		_result_footer.text = "合计 %d ・ 1 倍分 %.2f（1e8 ÷ %d）・ Exact+ 附加分 +%d" % [
+			counted_total, one_x, judge_points, bonus]
 
 
 ## 选好谱面后由 GameMain 回填状态（不展示谱面内容，只决定能不能开始）
@@ -109,6 +124,7 @@ func result_text() -> String:
 		var label: Label = _result_rows.get(verdict)
 		if label != null:
 			parts.append(label.text)
+	parts.append(_result_footer.text)
 	return "\n".join(parts)
 
 
@@ -238,6 +254,12 @@ func _build_result_panel() -> void:
 		counts_box.add_child(label)
 		_result_rows[verdict] = label
 	box.add_child(counts_box)
+
+	_result_footer = Label.new()
+	_result_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_result_footer.add_theme_font_size_override("font_size", 12)
+	box.add_child(_result_footer)
 
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 12)
