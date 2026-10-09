@@ -15,7 +15,23 @@ export_credentials.cfg
 data_*/
 mono_crash.*.json
 /Dist
+
+# ---------------------------------------------------------------- 本地内容
+# 谱面与音频：由编辑器 In Verus 导出，留在各自机器上，不进仓库
 /Charts
 
-# 本地分析 / 探针产物（不进仓库）
+# 本地分析 / 探针产物（日志、截帧、临时工程）
 .analysis/
+*.log
+*.tmp
+
+# 开发期自测脚本（用 godot --script 手动跑，不入仓库；文件照常留在本机）
+/tests/
+
+# 下载的第三方工具包（需要时自己再下）
+godot-git-plugin-*.zip
+
+# 系统垃圾文件
+.DS_Store
+Thumbs.db
+desktop.ini
