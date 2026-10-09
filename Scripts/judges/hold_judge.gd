@@ -1,19 +1,17 @@
-class_name IntervalJudge
+class_name HoldJudge
 extends RefCounted
 
-## 区间判定状态机：把一段时间切成**每半拍一个判定区间**，逐区间判定。
-## 地面长按与空域共用同一套规则，区别只在"状态源"和"是否有开头点击判定"：
+## 地面长按的判定器：把一段时间切成**每半拍一个判定区间**，逐区间判定。
+## 状态源 = 该轨按键是否按下（由主程序维护的 StateTimeline 提供）。
+## 空域 / 禁区不用本类 —— 规则不同（没有开头点击、没有 Near、不做延后，见 arc_judge.gd）。
 ##
-## * 长按：状态 = 该轨按键是否按下，`with_head = true`（有开头点击判定）；
-## * 空域：状态 = 鼠标是否停在空域左右边界之内，`with_head = false`。
-##
-## 开头点击（仅长按；与单键同规则）：
-##   |误差| ≤ 25ms -> Exact+，≤ 50ms -> Exact，≤ 125ms -> Near，≤ 300ms -> Break，
-##   ±300ms 窗口内一次按下都没有 -> Break。
+## 开头点击（由主程序把"这次按下"派发过来，见 on_press）：
+##   |误差| ≤ 25ms -> Exact+，≤ 50ms -> Exact，≤ 125ms -> Near，≤ 300ms -> Break；
+##   窗口内一次按下都没有 -> Break（±300ms 走完时，或这一段结束时）。
 ##   * 按得太早（误差为负）：**第一个判定区间提前到按下时刻开始**；
 ##   * 按得太晚：第一个判定区间不延迟开始（仍按拍网格）。
 ##
-## 区间判定（状态=按下 / 停在区域内）：
+## 区间判定（状态 = 按下）：
 ## 1. 区间内没有离开，且区间内处于保持状态            -> Exact+
 ## 2. 区间内出现离开，但区间**结束时**处于保持状态      -> Near
 ## 3. 区间内出现离开且结束时未保持，或区间内完全没进入   -> 该区间**延后判定**
@@ -24,9 +22,8 @@ extends RefCounted
 ##    * 这一段结束时立即收尾，按**当前**离开时长给判定（同上两条）。
 ##
 ## verdict 取值："Exact+" / "Exact" / "Near" / "Break"；"" 表示还没判。
-## （档位只有 Exact+ / Exact / Near / Break 四档；未达成就记 Break，0 分。）
 
-const RELEASE_GRACE := 0.2      # 离开（松手 / 离开区域）时长上限（秒）
+const RELEASE_GRACE := 0.2      # 离开（松手）时长上限（秒）
 # 开头点击判定窗（与单键完全一致）
 const HEAD_EXACT_PLUS := 0.025
 const HEAD_EXACT := 0.050
@@ -36,9 +33,8 @@ const HEAD_WINDOW := 0.300
 var intervals: Array = []        # [[start_sec, end_sec], ...] 按时间升序
 var verdicts: Array = []         # 与 intervals 等长；"" = 未判
 var judged_count: int = 0        # 已判定的区间数
-var head_enabled: bool = true    # 是否有开头点击判定（空域为 false）
 var head_time: float = 0.0
-var head_verdict: String = ""    # 开头点击判定（未启用时恒为空）
+var head_verdict: String = ""
 var head_judged: bool = false
 var head_shifted: bool = false   # 第一个区间是否因为"按太早"提前开始
 
@@ -48,17 +44,15 @@ var _release_anchor: float = -1.0
 var _history: StateTimeline = null
 
 
-func setup(interval_list: Array, start_sec: float = 0.0, with_head: bool = true) -> void:
+func setup(interval_list: Array, start_sec: float = 0.0) -> void:
 	intervals = interval_list.duplicate(true)
-	head_enabled = with_head
 	head_time = start_sec
 	verdicts = []
 	verdicts.resize(intervals.size())
 	verdicts.fill("")
 	judged_count = 0
 	head_verdict = ""
-	# 没有开头点击判定时直接算已判定，避免 is_finished() 永远为假
-	head_judged = not with_head
+	head_judged = false
 	head_shifted = false
 	_next = 0
 	_deferred = []
@@ -69,12 +63,37 @@ func is_finished() -> bool:
 	return head_judged and judged_count >= intervals.size()
 
 
+## 主程序派发一次"开头点击"；返回本帧新产生的判定（下标 -1 = 开头点击）
+func on_press(press_time: float) -> Array:
+	var out: Array = []
+	if head_judged:
+		return out
+	var diff := press_time - head_time
+	var magnitude := absf(diff)
+	if magnitude > HEAD_WINDOW:
+		return out                      # 派发逻辑不会送到窗口外的按下；真发生就当没按
+	if magnitude <= HEAD_EXACT_PLUS:
+		_set_head("Exact+", out)
+	elif magnitude <= HEAD_EXACT:
+		_set_head("Exact", out)
+	elif magnitude <= HEAD_NEAR:
+		_set_head("Near", out)
+	else:
+		_set_head("Break", out)
+	# 按得太早：第一个判定区间提前到按下时刻开始；按太晚则不动
+	if diff < 0.0 and not intervals.is_empty() and press_time < float(intervals[0][0]):
+		intervals[0][0] = press_time
+		head_shifted = true
+	return out
+
+
 ## 推进到 now；返回本帧新产生的判定 [[下标, verdict], ...]，下标 -1 表示开头点击
 func step(now: float, history: StateTimeline) -> Array:
 	_history = history
 	var out: Array = []
-	if head_enabled:
-		_judge_head(now, out)
+	# 开头点击：窗口走完还没有按下 -> Break（命中由 on_press 负责）
+	if not head_judged and now > head_time + HEAD_WINDOW:
+		_set_head("Break", out)
 	# 区间按拍网格推进：即使有区间被延后，也不能挡住后面的区间
 	while _next < intervals.size() and now >= float(intervals[_next][1]) - 1e-9:
 		_evaluate(_next, out)
@@ -87,17 +106,15 @@ func step(now: float, history: StateTimeline) -> Array:
 func finish(now: float, history: StateTimeline) -> Array:
 	_history = history
 	var out: Array = []
-	if head_enabled:
-		# 这一段结束了：开头点击必须有个说法 —— 即便 ±300ms 窗口还没走完
-		# （持续时间不足 300ms 的长按 + 玩家始终没按）也要判掉，
-		# 否则这一个判定点会凭空消失，实际判定数量就和"总判定点"对不上。
-		#
-		# 这里**一律 Break**、不再回头看历史：能命中早在窗口内、长按结束前就被
-		# step() 判掉了（step 每帧都会拿同一段历史查同一个窗口），
-		# 走到这里就说明玩家没在"窗口内且长按结束前"按下 —— 也不该把别人的按键
-		# 或已经用过的一次按下再算一遍。
-		if not head_judged:
-			_set_head("Break", out)
+	# 这一段结束了：开头点击必须有个说法 —— 即便 ±300ms 窗口还没走完
+	# （持续时间不足 300ms 的长按 + 玩家始终没按）也要判掉，
+	# 否则这一个判定点会凭空消失，实际判定数量就和"总判定点"对不上。
+	#
+	# 这里**一律 Break**、不再回头看历史：能命中早在窗口内、长按结束前就被
+	# step() 判掉了（step 每帧都会查同一个窗口），走到这里就说明玩家没在
+	# "窗口内且长按结束前"按下 —— 也不该把别人的按键或已经用过的一次按下再算一遍。
+	if not head_judged:
+		_set_head("Break", out)
 	while _next < intervals.size():
 		_evaluate(_next, out)
 		_next += 1
@@ -111,43 +128,13 @@ func finish(now: float, history: StateTimeline) -> Array:
 	return out
 
 
-# ------------------------------------------------------------------ 开头点击
-func _judge_head(now: float, out: Array) -> void:
-	if head_judged:
-		return
-	# 只看**已经发生**的按下（窗口右端不超过 now）：自动播放的合成时间线里事件
-	# 直接标在 head_time，不这样限制的话会在物件到达判定线之前就把它判掉。
-	var press_time := _history.first_press_between(head_time - HEAD_WINDOW,
-		minf(head_time + HEAD_WINDOW, now))
-	if press_time < 0.0:
-		# 开头必须有**一次落在 ±300ms 窗口内**的按下才算命中；
-		# 更早按下并一直按住不算（头部判 Break，主体区间仍照常判定）
-		if now > head_time + HEAD_WINDOW:
-			_set_head("Break", out)
-		return
-	var diff := press_time - head_time
-	var magnitude := absf(diff)
-	if magnitude <= HEAD_EXACT_PLUS:
-		_set_head("Exact+", out)
-	elif magnitude <= HEAD_EXACT:
-		_set_head("Exact", out)
-	elif magnitude <= HEAD_NEAR:
-		_set_head("Near", out)
-	else:
-		_set_head("Break", out)
-	# 按得太早：第一个判定区间提前到按下时刻开始；按太晚则不动
-	if diff < 0.0 and not intervals.is_empty() and press_time < float(intervals[0][0]):
-		intervals[0][0] = press_time
-		head_shifted = true
-
-
+# ------------------------------------------------------------------ 内部
 func _set_head(verdict: String, out: Array) -> void:
 	head_verdict = verdict
 	head_judged = true
 	out.append([-1, verdict])
 
 
-# ------------------------------------------------------------------ 区间
 func _evaluate(index: int, out: Array) -> void:
 	var start_sec := float(intervals[index][0])
 	var end_sec := float(intervals[index][1])

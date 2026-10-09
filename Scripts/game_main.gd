@@ -20,11 +20,7 @@ var score_units: int = 0
 # 一个判定点的"一倍得分" = TOTAL_SCORE / 本谱面总判定数量（每局开始前算好）
 var base_score: float = 0.0
 var judge_point_count: int = 0
-# 判定窗口
-const JUDGE_WINDOW_EXACT_PLUS = 0.025
-const JUDGE_WINDOW_EXACT = 0.050
-const JUDGE_WINDOW_NEAR = 0.125
-const JUDGE_WINDOW_BREAK = 0.300 # 用于处理过早按键
+# 判定窗口（单键 / 长按开头）统一收敛到 TapJudge，见 Scripts/judges/tap_judge.gd
 # 地面轨道对应的x轴坐标
 const TRACKS_X = [-2.85, -1.6, -0.525, 0.525, 1.6, 2.85]
 # 地面轨道对应的y轴坐标
@@ -56,8 +52,8 @@ const FORBIDDEN_NOTE_SCENE = preload("res://Scenes/forbidden_note.tscn")
 const HOLD_INTERVAL_BEATS = 0.5
 # 进入游戏后先跑这么久的预备时间（谱面首个物件之前）
 const LEAD_IN_SECONDS = 3.0
-# 编辑器里自带的两个示例谱面
-const BUILTIN_CHARTS := [
+# 本地示例谱面（Charts/ 不进仓库，只在本机存在这些文件时才可用）
+const EXAMPLE_CHARTS := [
 	"res://Charts/demo/demo.json",
 	"res://Charts/test/chart.json",
 ]
@@ -113,11 +109,9 @@ var mode: int = Mode.MENU
 var audio_delay_ms: float = 0.0
 # 基本流速倍率：1.0 = 默认速度；数值越大，物件从轨道尽头到判定线的时间越短
 var speed_multiplier: float = 1.0
-# 当前这一局使用的谱面（ChartLoader 的输出；空 = 用内置数组）
+# 当前这一局使用的谱面（ChartLoader 的输出；空 = 还没有可玩的谱面）
 var chart_info: Dictionary = {}
-var use_builtin_chart: bool = true
 var _pending_chart: Dictionary = {}
-var _builtin_chart: Dictionary = {}
 var _last_note_time: float = 0.0
 var chart_note_count: int = 0
 # 结算统计
@@ -130,196 +124,31 @@ var _silent_clock: bool = false
 var _audio_clock: float = -1.0
 var _audio_stall: float = 0.0
 
-
-# 临时存放谱面数据
-# ============================================================================
-# =            Asu no Yozora Shoukaihan - Chart by AI                      =
-# ============================================================================
-
-# ----------------------------------------------------------------------------
-# [GROUND] chart_data: Tap Notes
-# Format 单轨: [时刻, 轨道] / [时刻, 轨道, 速度组]
-# Format 多轨: [时刻, 起始轨, 结束轨, 速度组]（含两端，可跨侧轨+中间四轨）
-# ----------------------------------------------------------------------------
-var chart_data = [
-	# 00:01 - 00:11 (Intro) - Following the main beats, simple and sparse.
-	[1.229, 0], [1.878, 4], [2.527, 5], [3.175, 2], [3.824, 3], [4.473, 3], [5.121, 5], [5.770, 2], [6.419, 5], [7.067, 5], [7.716, 4], [8.202, 2], [8.527, 1], [9.013, 3], [9.500, 2], [10.310, 4], [10.797, 4], [11.121, 3], [11.446, 1],
-
-	# 00:11 - 00:27 (Verse 1) - Rhythm becomes more consistent.
-	[11.770, 1], [12.256, 3], [12.581, 4], [12.905, 4], [13.391, 5], [13.716, 5], [14.202, 5], [14.689, 4], [15.013, 4], [15.500, 3], [16.148, 0], [16.473, 0], [16.797, 0], [17.283, 3], [17.608, 4], [18.094, 5], [18.419, 5], [19.067, 5], [19.716, 5], [20.364, 4], [20.851, 2], [21.337, 2], [21.662, 3], [21.824, 3],
-
-	# 00:27 - 00:35 (Pre-Chorus) - Building tension, faster taps.
-	[27.337, 0], [27.986, 2], [28.635, 3], [28.959, 4], [29.283, 5], [29.932, 5], [30.256, 5], [31.229, 5], [31.554, 4], [32.527, 5], [33.175, 5], [33.824, 5], [34.148, 4], [34.473, 3],
-
-	# 00:35 - 00:53 (Chorus 1) - Strong beats to anchor the player during complex sky patterns.
-	[35.121, 1], [35.770, 3], [36.256, 5], [36.743, 5], [37.067, 5], [37.716, 5], [38.202, 4], [38.851, 2], [39.337, 3], [39.662, 4], [40.148, 5], [40.635, 5], [40.959, 5], [41.446, 5], [41.932, 4], [42.256, 3], [42.581, 2], [42.905, 0], [43.391, 4], [43.716, 5], [44.040, 5], [44.527, 4], [44.851, 3], [45.337, 4], [46.148, 5], [46.635, 5], [47.121, 4], [47.446, 3], [47.932, 2], [48.094, 2], [48.581, 4], [49.229, 5], [49.716, 5], [50.202, 5], [50.527, 5], [51.013, 4], [51.337, 3], [51.824, 3], [52.310, 0], [52.635, 0], [52.959, 0],
-
-	# 00:53 - 01:23 (Verse 2 & Buildup) - Return to simpler patterns.
-	[53.283, 1], [53.770, 4], [54.419, 5], [54.743, 5], [55.229, 5], [56.527, 2], [56.851, 1], [57.175, 2], [57.824, 4], [58.473, 4], [59.770, 4], [60.094, 3], [60.743, 5], [61.716, 5], [62.040, 4], [62.364, 3], [63.013, 2], [63.662, 4], [63.986, 5], [64.310, 5], [64.959, 5], [65.283, 5], [65.608, 4], [66.094, 3], [66.905, 0], [67.229, 1], [67.554, 2], [68.202, 4], [68.851, 5], [69.175, 5], [69.500, 5], [70.148, 4], [70.473, 3], [70.797, 3], [71.283, 1], [72.094, 2], [72.419, 4], [72.743, 5], [73.391, 5], [74.040, 4], [74.364, 3], [74.689, 4], [75.337, 5], [75.986, 4]
-]
+# --- 帧内精确时间（给输入事件打时间戳）---
+# song_position_sec 每帧只在 _process 里更新一次，而输入事件是在"下一帧的帧首"派发的，
+# 那一刻读到的还是上一帧写入的值。直接拿它当时间戳，判定时间会系统性偏早最多一帧
+# （帧率越低偏得越多 = 判定窗口的实际大小随帧率变化）。这里改成"锚点 + 单调时钟外推"：
+#   * 每帧 _process 更新完歌曲时钟后重新锚定 (歌曲时刻, 单调微秒)；
+#   * 帧内任意时刻用 song_time_now() 取"按真实流逝时间算出来的"歌曲时刻，
+#     分辨率到微秒级、与帧率无关。
+# 这不是"补偿半帧"这类经验常数：外推量完全由实际流逝的时间决定。
+# 安全阀：长时间卡顿 / 挂起时不让外推跑得离锚点太远（正常帧远远小于它）。
+const CLOCK_EXTRAPOLATION_LIMIT := 0.25
+var _clock_anchor_sec: float = 0.0
+var _clock_anchor_usec: int = 0
+var _clock_anchor_valid: bool = false
+# 上一帧歌曲时钟实际推进了多少秒 —— 作为帧内外推的上界（输入事件最多晚一帧送达，
+# 外推超过"时钟自己一帧走多远"没有依据；静默时钟在限帧环境下还可能走得比真实时间慢）
+var _clock_last_advance: float = 0.05
 
 
 # ----------------------------------------------------------------------------
-# [SKY] arc_chart_data: Arc Notes
-# Format: [ StartTime, EndTime, [ [Time, Left, Right, "linear"], ... ] ]
+# 谱面数据全部来自 ChartLoader 解析的编辑器 JSON（见 Scripts/chart_loader.gd）：
+# 本脚本不再内置任何硬编码谱面，字段 taps / holds / regions / forbiddens /
+# slides / speed_groups / timing 统一由 _chart_list() 取出。
 # ----------------------------------------------------------------------------
-var arc_chart_data = [
-	# 00:11 - 00:27 (Verse 1) - Gentle, wide arc following the vocals.
-	[11.5, 27.0, [
-		[11.5, -2.0, 2.0, "linear"],
-		[14.0, 0.0, 3.5, "linear"],
-		[17.0, -3.5, -0.5, "linear"],
-		[20.0, 1.0, 3.0, "linear"],
-		[22.0, -3.0, -1.0, "linear"],
-		[25.0, -1.0, 1.0, "linear"],
-		[27.0, -3.5, 3.5, "linear"]
-	]],
 
-	# 00:27 - 00:53 (Chorus 1) - Intense, fast-moving, and sharply changing width.
-	[27.3, 53.0, [
-		[27.3, -3.5, 3.5, "linear"],
-		[28.9, -1.0, 1.0, "linear"],
-		[29.9, -3.0, 3.0, "linear"],
-		[30.2, -3.0, -1.0, "linear"],
-		[31.2, 1.0, 3.0, "linear"],
-		[32.5, -3.5, 3.5, "linear"],
-		[33.1, -1.5, 1.5, "linear"],
-		[34.4, -3.5, -1.5, "linear"],
-		[35.1, -3.5, 3.5, "linear"], # Width snap for chorus drop
-		[35.11, -1.0, 1.0, "linear"],
-		[36.2, 1.5, 3.5, "linear"],
-		[37.7, -3.5, -1.5, "linear"],
-		[39.3, -1.0, 1.0, "linear"],
-		[40.1, -3.5, -2.0, "linear"],
-		[40.9, 2.0, 3.5, "linear"],
-		[42.5, -2.0, 2.0, "linear"],
-		[44.0, -3.5, -2.5, "linear"],
-		[44.01, 2.0, 3.4, "linear"],
-		[45.3, -3.5, -2.5, "linear"],
-		[47.4, 0.0, 2.0, "linear"],
-		[49.2, -2.0, 0.0, "linear"],
-		[50.5, -3.5, 3.5, "linear"],
-		[51.8, -1.0, 1.0, "linear"],
-		[53.0, -0.5, 0.5, "linear"]
-	]],
-
-	# 00:53 - 01:18 (Verse 2 & Buildup) - Slower movement with some tricky narrow sections.
-	[53.2, 76.0, [
-		[53.2, -3.0, 3.0, "linear"],
-		[55.7, -1.5, 0.0, "linear"],
-		[58.4, 0.0, 1.5, "linear"],
-		[60.9, -3.5, -1.0, "linear"],
-		[63.6, 1.0, 3.5, "linear"],
-		[66.0, -1.0, 1.0, "linear"],
-		[68.2, -3.5, 0.5, "linear"],
-		[68.21, 0.5, 3.5, "linear"], # Width snap
-		[70.7, -2.5, 2.5, "linear"],
-		[72.7, -0.5, 0.5, "linear"],
-		[74.6, -3.5, 3.5, "linear"],
-		[76.0, -0.5, 0.5, "linear"] # Contract to center point for ending
-	]]
-]
-
-
-# ----------------------------------------------------------------------------
-# [SKY] slide_chart_data: Slide Notes
-# Format: [Time, X, Width, Direction(-1 Left, 1 Right)]
-# ----------------------------------------------------------------------------
-var slide_chart_data = [
-	# 00:11 - 00:27 (Verse 1) - Slides to introduce the mechanic.
-	[11.2, -1.5, 1.5, 1], # Lead-in slide
-	[17.4, -2.0, 2.0, 1],
-	[17.7, 0.0, 2.0, -1],
-	[26.7, -3.0, 2.0, 1], # Lead-out slide
-	[26.85, 0.0, 2.0, 1],
-	[27.0, 3.0, 2.0, 1],
-
-	# 00:27 - 00:53 (Chorus 1) - High density, crossing slides.
-	[29.5, 0.0, 3.0, -1], [29.7, 0.0, 3.0, 1],
-	[30.5, -2.0, 1.5, 1],
-	[31.5, 2.0, 1.5, -1],
-	[33.5, 0.0, 3.0, 1], [33.65, 0.0, 3.0, -1], [33.8, 0.0, 3.0, 1],
-	[34.7, -2.5, 1.5, 1],
-	[35.4, 0.0, 2.0, -1], [35.6, 0.0, 2.0, 1],
-	[38.0, -2.5, 2.0, 1], [38.2, -2.5, 2.0, -1],
-	[39.5, 0.0, 1.0, -1], [39.6, 0.0, 1.0, 1],
-	[41.1, 2.75, 1.5, -1],
-	[48.8, -1.0, 1.5, 1], [49.0, -1.0, 1.5, -1],
-	[51.0, 2.0, 3.0, -1], [51.2, -2.0, 3.0, 1],
-
-	# 00:53 - 01:18 (Verse 2 & Buildup) - Rhythmic slides, some requiring quick reactions.
-	[54.0, 0.0, 4.0, 1],
-	[54.2, 0.0, 4.0, -1],
-	[59.0, -0.75, 1.0, 1],
-	[59.2, 0.75, 1.0, -1],
-	[67.8, -1.5, 5.0, 1], # A wide slide during a position change
-	[68.5, 2.0, 3.0, -1],
-	[71.0, 0.0, 5.0, -1],
-	[71.2, 0.0, 5.0, 1],
-	[73.0, 0.0, 1.0, 1], [73.2, 0.0, 1.0, -1], [73.4, 0.0, 1.0, 1], [73.6, 0.0, 1.0, -1], # Final flurry
-]
-
-# ----------------------------------------------------------------------------
-# [GROUND] hold_chart_data: 地面长按
-# Format 单轨: [起始时刻, 轨道, 持续秒数] / [起始时刻, 轨道, 持续秒数, 速度组]
-# Format 多轨: [起始时刻, 起始轨, 结束轨, 持续秒数, 速度组]（含两端）
-#   * 判定：每半拍一个判定区间，规则见 Scripts/hold_judge.gd；
-#   * 多轨长按的判定与单轨相同，只是**范围内任意一条轨道按住即可**，
-#     并且允许中途换轨 —— 只有范围内全部松开才算一次松手；
-#   * 持续秒数建议取半拍的整数倍（否则最后一个区间只有不足半拍）；
-#   * 长按占用这些轨道期间，同轨不要再放单键（判定会互相干扰）。
-# ----------------------------------------------------------------------------
-var hold_chart_data = [
-	# 示例（可按需删改）：
-	# [2.527, 2, 1.3, 0],   # 2.527 秒起，第 2 轨按住 1.3 秒
-	# [9.500, 0, 2.6, 0],
-]
-
-# ----------------------------------------------------------------------------
-# [SKY] forbidden_chart_data: 禁区（空域的取反）
-# Format 与空域完全一致: [起始时刻, 结束时刻, [[时间, 左边界, 右边界, 插值], ...], 速度组?]
-#   * 判定与空域同规则，但"保持" = 鼠标**在区域外**：
-#     停在区域内的那些判定区间按延后规则处理，最终记 Break；
-#   * 贴图是空域的红色版本（区域外暗红、区域内亮红），重叠时按半透明正常叠加。
-# ----------------------------------------------------------------------------
-var forbidden_chart_data = [
-	# 示例（可按需删改）：
-	# [28.0, 34.0, [
-	# 	[28.0, -2.0, -0.5, "linear"],
-	# 	[31.0, 0.5, 2.0, "linear"],
-	# 	[34.0, -1.0, 1.0, "linear"]
-	# ], 0],
-]
-
-# ----------------------------------------------------------------------------
-# [SPEED] speed_groups_chart_data: 速度组列表（与编辑器演示视图同一套语义）
-# 每组: {"id": 组号, "name": 名称, "segments": [[生效时刻(秒), 流速倍率], ...]}
-#   * 1.0 = 默认速度（位置与时间轴网格对齐）；>1 更快；<1 更慢；0 = 停住；
-#     负数 = 反向运动；
-#   * 位置按 D(t) = ∫_t^{t_judge} v(u) du 计算，所以**已经在场上的物件也会
-#     立刻按新流速重排**，不是只有之后生成的物件才受影响；
-#   * 不同组的物件可以**同时**出现在屏幕上，各自按自己的流速运动。
-# 物件用判定数据里的可选"组号"字段选择速度组（缺省 = 0 默认组）：
-#   单键 [时刻, 轨道, 组号?]，空域 [起, 止, 关键点, 组号?]，滑键 [时刻, x, 宽, 方向, 组号?]
-# ----------------------------------------------------------------------------
-var speed_groups_chart_data = [
-	{"id": 0, "name": "默认组", "segments": [[0.0, 1.0]]},
-	# 需要第二个速度组时这样加（然后把物件的组号写成 1）：
-	# {"id": 1, "name": "2倍速", "segments": [[0.0, 2.0]]},
-	# {"id": 2, "name": "变速", "segments": [[0.0, 1.0], [30.0, 2.0], [40.0, 1.0]]},
-]
-
-# ----------------------------------------------------------------------------
-# [TIMING] timing_chart_data: BPM / 小节列表（画小节线用）
-# 格式: [生效时刻(秒), BPM, 每小节拍数]；每小节拍数填 0 = 该段关闭小节线。
-# 与编辑器一致：**每逢 BPM 变更一定新开一小节**（变更点本身就是小节线）。
-# 默认值取自本谱面的时间网格（约 0.1622 秒一格，按 32 分音符记 = 185 BPM）。
-# ----------------------------------------------------------------------------
-var timing_chart_data = [
-	[0.0, 185.0, 4],
-]
-
-# 速度组：由 speed_groups_chart_data 构建
+# 速度组：由谱面的 speed_groups 段构建（缺省 = 一个 1 倍速的默认组）
 var speed_groups: Dictionary = {}
 var default_speed_group: SpeedGroup = null
 # 轨道按键时间线（长按判定用）：StateTimeline × 6
@@ -337,20 +166,12 @@ func _ready():
 	track_keys = []
 	for i in range(6):
 		track_keys.append(StateTimeline.new())
-	_builtin_chart = {
-		"timing": timing_chart_data,
-		"speed_groups": speed_groups_chart_data,
-		"taps": chart_data,
-		"holds": hold_chart_data,
-		"regions": arc_chart_data,
-		"forbiddens": forbidden_chart_data,
-		"slides": slide_chart_data,
-	}
+	# 先建好默认速度组与空的 timing：菜单阶段的小节线 / 位置换算都依赖它们
 	_build_speed_groups()
 	# 鼠标可达范围以这里为准（SkyCursor 自身不再写死）
 	sky_cursor.min_x = SKY_MIN_X
 	sky_cursor.max_x = SKY_MAX_X
-	_build_notes()
+	# 物件不在这里生成：等玩家选好谱面、按下开始之后再建（见 _start_run）
 	_build_bar_lines()
 	# 开始界面：先不播放音乐，等玩家选好谱面并按开始
 	ui.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -360,7 +181,7 @@ func _ready():
 	ui.retry_pressed.connect(_on_retry_pressed)
 	ui.menu_pressed.connect(_on_menu_pressed)
 	ui.show_menu()
-	ui.set_hint("选择谱面 JSON（与编辑器导出格式一致），或用内置示例谱面开始。\n进入游戏后有约 3 秒预备时间；Esc 可切换鼠标锁定。")
+	ui.set_hint("选择谱面 JSON（与编辑器导出格式一致），或点下面的示例谱面（需本机存在 res://Charts/）。\n进入游戏后有约 3 秒预备时间；Esc 可切换鼠标锁定。")
 	music_player.stop()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	mode = Mode.MENU
@@ -398,25 +219,23 @@ func _on_start_pressed(delay_ms: float, speed: float) -> void:
 		ui.set_hint("还没有选择谱面：请先点「选择谱面…」，或直接点下面的示例谱面。")
 		return
 	chart_info = _pending_chart
-	use_builtin_chart = false
 	_start_run()
 
 
 ## 直接玩编辑器自带的示例谱面
 func _on_example_pressed(delay_ms: float, speed: float, index: int) -> void:
-	if index < 0 or index >= BUILTIN_CHARTS.size():
+	if index < 0 or index >= EXAMPLE_CHARTS.size():
 		return
 	var loader := ChartLoader.new()
 	loader.set_sky_range(SKY_MIN_X, SKY_MAX_X)
-	var loaded := loader.load_file(BUILTIN_CHARTS[index])
+	var loaded := loader.load_file(EXAMPLE_CHARTS[index])
 	if loaded.is_empty():
-		ui.set_hint("示例谱面加载失败：%s（%s）" % [loader.last_error, BUILTIN_CHARTS[index]])
+		ui.set_hint("示例谱面加载失败：%s（%s）" % [loader.last_error, EXAMPLE_CHARTS[index]])
 		return
 	audio_delay_ms = clampf(delay_ms, -5000.0, 5000.0)
 	speed_multiplier = maxf(0.05, speed)
 	chart_info = loaded
 	_pending_chart = loaded
-	use_builtin_chart = false
 	_start_run()
 
 
@@ -435,13 +254,23 @@ func _on_menu_pressed() -> void:
 
 ## 开始一局：应用设置 -> 重建物件 -> 从"首个物件前 3 秒"开始播放
 func _start_run() -> void:
+	if chart_info.is_empty():
+		# 没有谱面就没得打：留在菜单，提示先去选一份 JSON
+		ui.set_hint("还没有谱面：请先点「选择谱面…」加载一份 JSON（与编辑器导出格式一致）。")
+		ui.show_menu()
+		get_tree().paused = true
+		return
 	get_tree().paused = false
 	autoplay = ui.autoplay_enabled()
 	_clear_objects()
-	if use_builtin_chart or chart_info.is_empty():
-		_restore_builtin_chart()
-	else:
-		_apply_chart(chart_info)
+	# 上一局的按键跳变必须清掉：新一局的时钟会退回到开头，StateTimeline.record() 会把
+	# 更早的时间戳当成"时间倒流"整条丢弃，而长按判定仍然会查到上一局的按键
+	# —— 表现就是"重开一局后完全不按也能拿 Exact+"。
+	for history in track_keys:
+		history.clear()
+	# 输入端状态复位：上一局的待派发按键与鼠标线段都不能带进新的一局
+	_pending_presses.clear()
+	_mouse_seg_valid = false
 	scroll_span_ms = DEFAULT_SCROLL_SPAN_MS / maxf(0.05, speed_multiplier)
 	_build_speed_groups()
 	# 时间边界要先算：物件的活跃窗口（schedule_window）依赖 _first_note_time /
@@ -461,15 +290,10 @@ func _start_run() -> void:
 	# 一倍得分 = 1e8 / 总判定数量（_build_notes 时已经数好）
 	base_score = TOTAL_SCORE / float(judge_point_count)
 
-	# 音频：谱面自带优先；没有就沿用场景里那首；都没有则用静默时钟
-	if use_builtin_chart:
-		# 回退用的内置谱面：沿用场景里那首音频
-		_silent_clock = music_player.stream == null
-	else:
-		# 外部谱面：按谱面记录的音频加载；没有音频就清空 -> 静默时钟
-		var stream := _load_audio(str(chart_info.get("audio_path", "")))
-		music_player.stream = stream
-		_silent_clock = stream == null
+	# 音频：按谱面记录的音频文件加载；谱面没带音频（或文件缺失）就用静默时钟
+	var stream := _load_audio(str(chart_info.get("audio_path", "")))
+	music_player.stream = stream
+	_silent_clock = stream == null
 	var lead_in: float = _first_note_time - LEAD_IN_SECONDS
 	if _silent_clock:
 		song_position_sec = lead_in
@@ -479,6 +303,8 @@ func _start_run() -> void:
 		music_player.play()
 		music_player.seek(maxf(0.0, lead_in + audio_delay_ms / 1000.0))
 		song_position_sec = music_player.get_playback_position() - audio_delay_ms / 1000.0
+	# 时钟起点定好之后立刻锚定：第一帧的输入事件也要拿到正确的精确时间
+	_anchor_clock()
 	is_playing = true
 	mode = Mode.PLAYING
 	ui.show_playing()
@@ -511,25 +337,13 @@ func _finish_run() -> void:
 	get_tree().paused = true
 
 
-## 用外部谱面覆盖内部数组
-func _apply_chart(data: Dictionary) -> void:
-	speed_groups_chart_data = data.get("speed_groups", speed_groups_chart_data)
-	timing_chart_data = data.get("timing", timing_chart_data)
-	chart_data = data.get("taps", [])
-	hold_chart_data = data.get("holds", [])
-	arc_chart_data = data.get("regions", [])
-	forbidden_chart_data = data.get("forbiddens", [])
-	slide_chart_data = data.get("slides", [])
-
-
-func _restore_builtin_chart() -> void:
-	timing_chart_data = _builtin_chart["timing"]
-	speed_groups_chart_data = _builtin_chart["speed_groups"]
-	chart_data = _builtin_chart["taps"]
-	hold_chart_data = _builtin_chart["holds"]
-	arc_chart_data = _builtin_chart["regions"]
-	forbidden_chart_data = _builtin_chart["forbiddens"]
-	slide_chart_data = _builtin_chart["slides"]
+## 当前谱面的某一类数据（ChartLoader 的输出字段）：
+## taps / holds / regions / forbiddens / slides / speed_groups / timing
+func _chart_list(key: String) -> Array:
+	var value: Variant = chart_info.get(key, [])
+	if typeof(value) == TYPE_ARRAY:
+		return value
+	return []
 
 
 ## 清掉上一局的物件与飘字（旧的小节线节点会被复用，只更新它的表）
@@ -546,25 +360,26 @@ func _clear_objects() -> void:
 
 
 func _count_objects() -> int:
-	return chart_data.size() + hold_chart_data.size() + arc_chart_data.size() \
-		+ forbidden_chart_data.size() + slide_chart_data.size()
+	return _chart_list("taps").size() + _chart_list("holds").size() \
+		+ _chart_list("regions").size() + _chart_list("forbiddens").size() \
+		+ _chart_list("slides").size()
 
 
 ## 首个物件的判定时刻 / 最后一个物件的结束时刻（用于预备时间与结束判定）
 func _compute_time_bounds() -> void:
 	var first := INF
 	var last := 0.0
-	for entry in chart_data:
+	for entry in _chart_list("taps"):
 		first = minf(first, float(entry[0]))
 		last = maxf(last, float(entry[0]))
-	for entry in hold_chart_data:
+	for entry in _chart_list("holds"):
 		first = minf(first, float(entry[0]))
 		last = maxf(last, float(entry[0]) + float(entry[2]))
-	for key in [arc_chart_data, forbidden_chart_data]:
+	for key in [_chart_list("regions"), _chart_list("forbiddens")]:
 		for entry in key:
 			first = minf(first, float(entry[0]))
 			last = maxf(last, float(entry[1]))
-	for entry in slide_chart_data:
+	for entry in _chart_list("slides"):
 		first = minf(first, float(entry[0]))
 		last = maxf(last, float(entry[0]))
 	_first_note_time = 0.0 if first == INF else first
@@ -678,6 +493,8 @@ func _process(delta):
 			follow_audio = false
 	if not follow_audio:
 		song_position_sec += delta
+	# 时钟已定：锚定精确时间，本帧内派发的输入事件用它打时间戳
+	_anchor_clock()
 	# 谱面跑完（物件都过完）就进结算
 	if song_position_sec > _last_note_time + 1.5:
 		_finish_run()
@@ -692,8 +509,12 @@ func _process(delta):
 	for history in track_keys:
 		history.prune(song_position_sec)
 
-	# 空域判定由 ArcNote 自己按"每半拍一个区间"的规则处理（与长按同一套机制，
-	# 只是把"按键按下"换成"鼠标停在区域内"），这里不再做连续加分。
+	# 空域/禁区判定由 ArcNote 自己按"每半拍一个区间"的规则处理（每区间只看
+	# 保持占比与离开总时长，见 Scripts/arc_judge.gd），这里不做连续加分。
+	# --- 输入派发：先更新鼠标线段，再把按键 / 鼠标信息交给受影响物件 ---
+	_update_mouse_segment()
+	_dispatch_presses()
+	_deliver_mouse_segment()
 	# --- 滑键判定：本帧光标的横向移动就是一次"滑动" ---
 	_dispatch_swipe()
 
@@ -703,13 +524,13 @@ func _process(delta):
 # ---------------------------------------------------------------- 速度与位置
 func _build_speed_groups():
 	speed_groups = {}
-	for entry in speed_groups_chart_data:
+	for entry in _chart_list("speed_groups"):
 		var gid: int = int(entry.get("id", 0))
 		speed_groups[gid] = SpeedGroup.new(entry.get("segments", [[0.0, 1.0]]))
 	if not speed_groups.has(0):
 		speed_groups[0] = SpeedGroup.identity()
 	default_speed_group = speed_groups[0]
-	timing = TimingMap.new(timing_chart_data)
+	timing = TimingMap.new(_chart_list("timing"))
 
 
 ## 取速度组（缺省 = 默认组）
@@ -780,7 +601,7 @@ func _build_notes():
 	# 直接按谱面数据算，不去数场景里的节点：清场用的是 queue_free（帧末才生效），
 	# 数节点会把上一局残留的物件也数进去。
 	judge_point_count = 0
-	for entry in chart_data:
+	for entry in _chart_list("taps"):
 		# 单轨: [时刻, 轨道] / [时刻, 轨道, 速度组]
 		# 多轨: [时刻, 起始轨, 结束轨, 速度组]
 		judge_point_count += 1                    # 单键 / 多轨按键都只有 1 个判定点
@@ -788,7 +609,7 @@ func _build_notes():
 			spawn_note(entry[0], int(entry[1]), int(entry[2]), group_of(entry[3]))
 		else:
 			spawn_note(entry[0], int(entry[1]), int(entry[1]), group_of(entry[2] if entry.size() > 2 else 0))
-	for entry in hold_chart_data:
+	for entry in _chart_list("holds"):
 		# 单轨: [起始, 轨道, 时长] / [起始, 轨道, 时长, 速度组]
 		# 多轨: [起始, 起始轨, 结束轨, 时长, 速度组]
 		var hold_head := float(entry[0])
@@ -800,13 +621,13 @@ func _build_notes():
 		else:
 			spawn_hold(entry[0], int(entry[1]), int(entry[1]), entry[2],
 				group_of(entry[3] if entry.size() > 3 else 0))
-	for entry in arc_chart_data:
+	for entry in _chart_list("regions"):
 		judge_point_count += judgement_intervals(float(entry[0]), float(entry[1])).size()
 		spawn_arc(entry, group_of(entry[3] if entry.size() > 3 else 0))
-	for entry in forbidden_chart_data:
+	for entry in _chart_list("forbiddens"):
 		judge_point_count += judgement_intervals(float(entry[0]), float(entry[1])).size()
 		spawn_forbidden(entry, group_of(entry[3] if entry.size() > 3 else 0))
-	for entry in slide_chart_data:
+	for entry in _chart_list("slides"):
 		judge_point_count += 1                    # 滑键也是 1 个判定点
 		spawn_slide(entry, group_of(entry[4] if entry.size() > 4 else 0))
 	judge_point_count = maxi(1, judge_point_count)
@@ -943,6 +764,32 @@ func add_score(judgement: String, position: Vector3):
 
 
 
+# 本帧收到、还没派发的键盘按下事件：[[精确时刻, 轨道], ...]（见 _input / _dispatch_presses）
+var _pending_presses: Array = []
+
+
+## 用当前歌曲时刻重新锚定精确时钟（每帧 _process 更新完时钟后、以及开局时调用）
+func _anchor_clock() -> void:
+	var advance := song_position_sec - _clock_anchor_sec
+	if _clock_anchor_valid and advance > 0.0:
+		_clock_last_advance = clampf(advance, 0.001, CLOCK_EXTRAPOLATION_LIMIT)
+	_clock_anchor_sec = song_position_sec
+	_clock_anchor_usec = Time.get_ticks_usec()
+	_clock_anchor_valid = true
+
+
+## 帧内任意时刻的歌曲时刻 = 锚点 + 单调时钟外推。
+## 输入事件在帧首派发，那一刻 song_position_sec 还是上一帧的值；用这个函数取
+## "事件真正送达那一刻"的歌曲时间，判定窗口的实际大小就不再随帧率变化。
+## 外推量同时受两个上界约束：固定安全阀（CLOCK_EXTRAPOLATION_LIMIT）与
+## "上一帧时钟实际推进量" —— 后者保证结果永远落在时钟坐标系里，不会越过下一帧。
+func song_time_now() -> float:
+	if not _clock_anchor_valid:
+		return song_position_sec
+	var elapsed := float(Time.get_ticks_usec() - _clock_anchor_usec) * 1e-6
+	return _clock_anchor_sec + clampf(elapsed, 0.0, _clock_last_advance)
+
+
 func _input(event):
 	if autoplay:
 		return                       # 自动播放忽略一切输入
@@ -951,10 +798,13 @@ func _input(event):
 		var action := "ground_track_" + str(i) + "_press"
 		if event.is_action_pressed(action):
 			# 长按判定需要完整的按下/松开时间线（按键重复事件默认被排除）
-			track_keys[i].record(song_position_sec, true)
-			judge_press(i)
+			# 时间戳用"精确歌曲时间"：事件在帧首派发，直接用 song_position_sec 会偏早一帧
+			var stamp := song_time_now()
+			track_keys[i].record(stamp, true)
+			# 按下事件先攒起来，等 _process 里统一派发给物件（那时激活/清场都已经做完）
+			_pending_presses.append([stamp, i])
 		elif event.is_action_released(action):
-			track_keys[i].record(song_position_sec, false)
+			track_keys[i].record(song_time_now(), false)
 
 
 ## 某条轨道的按键时间线（长按判定查询用）
@@ -1041,6 +891,40 @@ func lane_piece_transform(template: MeshInstance3D, a: float, b: float) -> Trans
 	return Transform3D(Basis.from_scale(Vector3(s, 1.0, 1.0)), Vector3(shift, 0.0, 0.0)) * template.transform
 
 
+# --- 鼠标线段：把"帧首位置/时刻 -> 帧末位置/时刻"记下来，交给空域/禁区做帧内插值 ---
+## 是否用线性插值估计鼠标进/出区域的时刻（false = 退回"每帧采样一次状态"的老行为，
+## 供回归比对 / 出问题时回退；见 ArcNote.on_mouse_segment）
+var mouse_interpolation: bool = true
+var _mouse_prev_x: float = 0.0
+var _mouse_prev_time: float = 0.0
+var _mouse_now_x: float = 0.0
+var _mouse_now_time: float = 0.0
+var _mouse_seg_valid: bool = false
+
+## 本帧的鼠标线段 {t0, x0, t1, x1}
+func mouse_segment() -> Dictionary:
+	return {"t0": _mouse_prev_time, "x0": _mouse_prev_x, "t1": _mouse_now_time, "x1": _mouse_now_x}
+
+func _update_mouse_segment() -> void:
+	_mouse_prev_x = _mouse_now_x
+	_mouse_prev_time = _mouse_now_time
+	_mouse_now_x = sky_cursor.position.x
+	_mouse_now_time = song_position_sec
+	if not _mouse_seg_valid:
+		# 本局第一帧：线段退化成一个点，避免用上一局残留的鼠标位置
+		_mouse_prev_x = _mouse_now_x
+		_mouse_prev_time = _mouse_now_time
+		_mouse_seg_valid = true
+
+## 把鼠标线段送给受影响物件（空域 / 禁区用它解出精确的进入 / 离开时刻）
+func _deliver_mouse_segment() -> void:
+	var seg := mouse_segment()
+	for i in get_child_count():
+		var node := get_child(i)
+		if node is ArcNote and node.is_processing():
+			node.on_mouse_segment(seg)
+
+
 ## 本帧光标的横向移动 = 一次滑动；派发给所有"滑动区间与滑键区域相交"的滑键。
 ## 任意幅度都算（没有最小距离），一次滑动可以同时命中多个滑键。
 var _last_cursor_x: float = 0.0
@@ -1066,7 +950,7 @@ func _dispatch_swipe() -> void:
 
 
 ## 把 [head, tail] 切成每半拍一个判定区间（按 BPM 换算成秒）。
-## 地面长按与空域共用；末尾不足半拍的那一段同样算一个区间。
+## 地面长按与空域/禁区都用这套切分（切法相同，判定规则不同）；末尾不足半拍的那一段同样算一个区间。
 func judgement_intervals(head_sec: float, tail_sec: float) -> Array:
 	var out: Array = []
 	if tail_sec <= head_sec:
@@ -1100,7 +984,7 @@ func score_value() -> float:
 	return TOTAL_SCORE * float(score_units) / denominator + float(int(counts.get("Exact+", 0)))
 
 
-## 区间判定结算（长按 / 空域共用）：每个判定点与单键同权
+## 区间判定结算（长按 / 空域 / 禁区共用入口）：每个判定点与单键同权
 ## （Exact+ = 1 倍 + 1 分附加分、Exact = 1 倍、Near = 0.5 倍、Break = 0），并立即弹出飘字
 func add_interval_score(verdict: String, position: Vector3 = Vector3.ZERO) -> void:
 	if counts.has(verdict):
@@ -1130,50 +1014,34 @@ func show_judgement_popup(judgement: String, position: Vector3) -> void:
 			display_color = Color.LEMON_CHIFFON
 	add_child(judgement_instance)
 	judgement_instance.show_judgement(judgement, display_color)
-func judge_press(track_num):
-	var press_time = song_position_sec
-	var best_note_to_hit = null
-	var best_note_diff = JUDGE_WINDOW_BREAK # 设置一个最大可接受的误差
-	# 遍历当前场景中所有的Note子节点
-	for i in get_child_count():
-		var node := get_child(i)
-		if node is Node3D and node.has_method("get_is_note"): # 创建一个get_is_note来识别Note
-			# 同一帧内已经被判过的物件要立刻排除：
-			# queue_free() 要到帧末才真正移除，两个按键在同一帧按下时
-			# 第二个按键否则会再次命中同一个物件，另一个物件就漏掉了。
-			if node.judged:
+## 单键命中判定。press_time 留空 = 用当前精确歌曲时间（见 song_time_now）
+## 把本帧收到的键盘按下事件派发给"范围内最近的、还没判定过、也还没接收过其它事件的
+## 单键 / 长按开头"。一次按下只由一个物件消费（候选 = 该轨范围内、|Δt| < 300ms 的物件，
+## 取最近的那个）；物件收到后由自己的判定器给档位。
+func _dispatch_presses() -> void:
+	if _pending_presses.is_empty():
+		return
+	for press in _pending_presses:
+		var press_time: float = press[0]
+		var track: int = press[1]
+		var best = null
+		var best_diff: float = TapJudge.WINDOW
+		for i in get_child_count():
+			var node := get_child(i)
+			if not node.has_method("on_press"):
 				continue
-			# 检查轨道是否匹配
-			if node.covers_lane(track_num):
-				var diff = abs(node.target_time - press_time)
-				if diff < best_note_diff:
-					best_note_diff = diff
-					best_note_to_hit = node
-	
-	# 如果找到了一个可以判定的Note
-	if best_note_to_hit:
-		var diff = best_note_to_hit.target_time - press_time
-		var hit_position = Vector3(TRACKS_X[track_num], TRACKS_Y[track_num] + 0.3, -0.5)
-		if abs(diff) <= JUDGE_WINDOW_EXACT_PLUS:
-			print("Exact+! 误差:", diff * 1000, "ms")
-			add_score("Exact+", hit_position)
-		elif abs(diff) <= JUDGE_WINDOW_EXACT:
-			print("Exact! 误差:", diff * 1000, "ms")
-			add_score("Exact", hit_position)
-		elif abs(diff) <= JUDGE_WINDOW_NEAR:
-			print("Near! 误差:", diff * 1000, "ms")
-			add_score("Near", hit_position)
-		else:
-			print("Break! (Too Early)")
-			add_score("Break", hit_position)
-		
-		# 销毁被击中的Note
-		# 标记为已判定并立刻隐藏：判定后即消失，同时让同帧的其它按键去找下一个物件
-		best_note_to_hit.judged = true
-		best_note_to_hit.visible = false
-		best_note_to_hit.queue_free()
-		# 更新分数
-		score_display.scores = int(round(scores))
+			# 已经判过的、或者已经接收过其它事件的物件不再参与（同帧多键各自吃一个）
+			if node.is_judged() or not node.accepts_press():
+				continue
+			if not node.covers_lane(track):
+				continue
+			var diff: float = absf(node.press_target_time() - press_time)
+			if diff < best_diff:
+				best_diff = diff
+				best = node
+		if best != null:
+			best.on_press(press_time, track)
+	_pending_presses.clear()
 
 
 func _unhandled_input(event):

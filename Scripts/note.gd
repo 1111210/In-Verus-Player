@@ -28,6 +28,8 @@ var speed_group: SpeedGroup = null
 # 是否已经被判定（判定后应立刻视为消失：queue_free 要到帧末才生效，
 # 同帧的另一个按键必须能去找下一个物件）
 var judged: bool = false
+# 单键判定器：只负责"这次按下落在哪一档"（派发由 GameMain._dispatch_presses 负责）
+var judge: TapJudge = null
 # 隔帧计算的相位（远处物件不必每帧都重算位置/可见性，见 GameMain.view_due）
 var _view_phase: int = 0
 # 预计算的活跃窗口 [起, 止]：窗口之外本物件完全不参与逐帧循环（见 VisibleWindow）
@@ -48,8 +50,38 @@ func _ready() -> void:
 	_view_phase = game.view_phase()
 	var layer: int = game.LAYER_SINGLE_TAP if lane_start == lane_end else game.LAYER_MULTI_TAP
 	_draw_order = game.layer_priority(layer, lane_end - lane_start + 1)
+	judge = TapJudge.new()
+	judge.setup(target_time)
 	_active_window = game.schedule_activation(self, target_time, target_time,
 		game.ground_plane_y(lane_start, lane_end))
+
+
+# ------------------------------------------------------------------ 判定器接口
+## 主程序派发"一次键盘按下"时用来筛选：还没判定过的物件才能收
+func accepts_press() -> bool:
+	return not judged
+
+
+## 派发时用来比较"谁离这次按下最近"的判定时刻
+func press_target_time() -> float:
+	return target_time
+
+
+func is_judged() -> bool:
+	return judged
+
+
+## 接收到一次键盘按下（主程序已按"范围内最近的未判定物件"筛过）——
+## 判定器给档位，然后立刻从画面 / 判定里消失。
+func on_press(press_time: float, track: int) -> void:
+	if judged:
+		return
+	judged = true
+	var game = get_parent()
+	game.add_score(judge.verdict_for(press_time),
+		Vector3(game.TRACKS_X[track], game.TRACKS_Y[track] + 0.3, -0.5))
+	visible = false
+	queue_free()
 
 
 func covers_lane(lane: int) -> bool:
@@ -121,7 +153,7 @@ func _process(_delta):
 		return
 
 	# 判定窗口结束后按**时间**回收
-	if current_time > target_time + game.JUDGE_WINDOW_BREAK:
+	if current_time > target_time + TapJudge.WINDOW:
 		print("Break!")
 		game.add_score("Break", _popup_position(game))
 		judged = true
@@ -133,7 +165,3 @@ func _process(_delta):
 func _popup_position(game) -> Vector3:
 	return Vector3(game.lane_center_x(lane_start, lane_end),
 		game.TRACKS_Y[lane_start] + 0.3, -0.5)
-
-
-func get_is_note() -> bool:
-	return true

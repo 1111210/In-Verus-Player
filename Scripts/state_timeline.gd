@@ -102,6 +102,29 @@ func first_press_between(t0: float, t1: float) -> float:
 	return -1.0
 
 
+## [t0, t1] 内处于"保持"状态的总时长：按跳变点精确积分（跳变点之间状态恒定）。
+## 空域/禁区的区间判定用它算"这个区间里到底保持了多少"。
+func held_duration(t0: float, t1: float) -> float:
+	if t1 <= t0:
+		return 0.0
+	var total := 0.0
+	var cursor := t0
+	var held := state_at(t0)
+	for i in _times.size():
+		var t := _times[i]
+		if t <= t0 + 1e-9:
+			continue
+		if t >= t1 - 1e-9:
+			break
+		if held:
+			total += t - cursor
+		cursor = t
+		held = _downs[i] == 1
+	if held:
+		total += t1 - cursor
+	return clampf(total, 0.0, t1 - t0)
+
+
 func describe() -> String:
 	var parts := PackedStringArray()
 	for i in _times.size():

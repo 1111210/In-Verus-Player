@@ -216,7 +216,7 @@ func _build_start_panel() -> void:
 	_start_button.pressed.connect(func(): start_pressed.emit(delay_ms(), speed_multiplier()))
 	box.add_child(_start_button)
 
-	# 编辑器里自带的两个示例谱面，直接可玩
+	# 示例谱面：读本机 res://Charts/ 里的文件（Charts 不进仓库，缺文件时 GameMain 会给出提示）
 	var examples := HBoxContainer.new()
 	examples.add_theme_constant_override("separation", 12)
 	for index in GameUI.EXAMPLE_LABELS.size():

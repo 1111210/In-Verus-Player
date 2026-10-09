@@ -2,9 +2,10 @@
 class_name ArcNote
 extends Node3D
 
-## 空域（判定线之上的飘带区域）。判定用 IntervalJudge：每半拍一个判定区间，
-## "保持"状态 = 鼠标停在区域左右边界之内 —— 与长按同一套机制，只是状态源不同、
-## 且没有开头点击判定。
+## 空域（判定线之上的飘带区域）。判定用 ArcJudge：每半拍一个判定区间，
+## "保持"状态 = 鼠标停在区域左右边界之内。区间到点即判，只剩两档：
+##   区间内保持 ≥30% 且 区间内离开总时长 ≤200ms -> Exact+，否则 Break。
+## 与长按不同：没有开头点击判定，也**不做延后判定**（离开时长只在区间内部统计）。
 ##
 ## 禁区物件（ForbiddenNote）直接继承本类：判定完全一致，只是把"保持"取反
 ## （鼠标在区域外才算保持），并换成红色系的贴图与配色。
@@ -21,8 +22,8 @@ var start_time: float
 var end_time: float
 var key_points: Array # [ [时间点, 左边界, 右边界,插值], ... ]
 
-# 判定：与长按同一套区间机制，但"按键按下"换成"鼠标停在区域内"，且没有开头点击判定
-var judge: IntervalJudge = null
+# 判定：区间到点即判（见 Scripts/arc_judge.gd），状态源 = 鼠标/取反后的保持状态
+var judge: ArcJudge = null
 var _state: StateTimeline = null
 var _finished: bool = false
 
@@ -74,8 +75,9 @@ func _ready():
 	_state = StateTimeline.new()
 	if game.is_autoplay():
 		_state.record(start_time, true)      # 自动播放：一直视为"保持"
-	judge = IntervalJudge.new()
-	judge.setup(game.judgement_intervals(start_time, end_time), start_time, false)
+	if judge == null:
+		judge = ArcJudge.new()        # 空域用基类；禁区在子类里先装好 ForbiddenJudge
+	judge.setup(game.judgement_intervals(start_time, end_time))
 
 
 func _process(_delta):
@@ -98,13 +100,10 @@ func _process(_delta):
 	if visible:
 		_update_clip(game, current_time)
 
-	# --- 判定：状态源 = 鼠标是否停在区域左右边界之内（禁区取反） ---
+	# --- 判定：状态源 = 鼠标是否停在区域左右边界之内（禁区由专属判定器取反）---
+	# 状态跳变已经在 on_mouse_segment() 里写入（带帧内插值），这里只负责推进判定。
 	var cursor_x: float = game.sky_cursor.position.x
 	var inside := _is_inside(cursor_x, current_time)
-	if not game.is_autoplay():
-		var held := _held_state(inside)
-		if _state.state_at(current_time) != held:
-			_state.record(current_time, held)
 	var popup_position := Vector3(cursor_x, game.SKY_PLANE_Y + 0.35, -0.5)
 	for entry in judge.step(current_time, _state):
 		game.add_interval_score(entry[1], popup_position)
@@ -115,15 +114,47 @@ func _process(_delta):
 		# 见 ForbiddenNote._approach_color；空域仍按鼠标是否在区域内）
 		change_mesh_color(_approach_color(inside))
 	else:
-		change_mesh_color(color_danger if _danger_state(inside) else color_safe)
+		change_mesh_color(color_danger if judge.danger_state(inside) else color_safe)
 
-	# 判定结束（整条飘带都过了判定线）：收尾所有延后判定并回收
+	# 判定结束（整条飘带都过了判定线）：收尾剩余区间并回收
 	if not _finished and current_time >= end_time:
 		_finished = true
 		for entry in judge.finish(current_time, _state):
 			game.add_interval_score(entry[1], popup_position)
 		queue_free()
 		return
+
+## ------------------------------------------------------------------ 判定器接口
+## 主程序每帧把"这一帧的鼠标线段"送过来：帧首（t0, x0）-> 帧末（t1, x1）。
+## 线段内鼠标位置与飘带左右边界都按线性处理，解出**精确的进入 / 离开时刻**再写进
+## 状态时间线 —— 鼠标在帧中间穿过边界线也能算准，不受帧率影响。
+## game.mouse_interpolation = false 时退回"每帧采一次状态"的老行为（回归比对用）。
+func on_mouse_segment(seg: Dictionary) -> void:
+	var game = get_parent()
+	if _finished or game.is_autoplay():
+		return                       # 自动播放恒为保持，不接受鼠标状态
+	var t0: float = seg["t0"]
+	var t1: float = seg["t1"]
+	if not game.mouse_interpolation:
+		_state.record(t1, judge.held_state(_is_inside(float(seg["x1"]), t1)))
+		return
+	var b0 := get_boundaries_at_time(clampf(t0, start_time, end_time))
+	var b1 := get_boundaries_at_time(clampf(t1, start_time, end_time))
+	_state.record(t0, judge.held_state(_inside_of(float(seg["x0"]), b0)))
+	for span in MouseTrack.inside_spans(t0, float(seg["x0"]), t1, float(seg["x1"]),
+			b0.x, b0.y, b1.x, b1.y):
+		_state.record(float(span[0]), judge.held_state(true))
+		_state.record(float(span[1]), judge.held_state(false))
+
+
+func is_judged() -> bool:
+	return _finished
+
+
+## 鼠标是否落在给定边界内（与 _is_inside 同样的判据，但边界已经算好）
+func _inside_of(cursor_x: float, bounds: Vector2) -> bool:
+	return cursor_x >= bounds.x and cursor_x <= bounds.y
+
 
 ## 鼠标此刻是否停在空域的左右边界之内
 func _is_inside(cursor_x: float, time: float) -> bool:
@@ -138,16 +169,6 @@ func judgement_point_count() -> int:
 	if judge == null:
 		return 0
 	return judge.intervals.size()
-
-
-## 判定用的"保持"状态：空域 = 鼠标在区域内；禁区重写为取反
-func _held_state(inside: bool) -> bool:
-	return inside
-
-
-## 画面上的"危险"状态：空域 = 离开区域；禁区重写为"停在区域内"
-func _danger_state(inside: bool) -> bool:
-	return not inside
 
 
 ## 物件还没到判定线时的配色：一律安全色（空域与禁区同此）。

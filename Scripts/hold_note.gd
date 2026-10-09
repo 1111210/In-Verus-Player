@@ -14,7 +14,7 @@ extends Node3D
 ## 每帧再叠加"沿 z 拉伸到头尾距离"的缩放表示时长，已经判过的那一段由
 ## clip_behind_line 着色器按世界 z 裁掉。
 ##
-## 判定交给 IntervalJudge（每半拍一个判定区间；开头点击 + 主体区间）。
+## 判定交给专属判定器 HoldJudge（每半拍一个判定区间；开头点击 + 主体区间，见 Scripts/judges/）。
 ## 多轨长按：范围内**任意一条轨道**按住即算保持，允许中途换轨 ——
 ## 只有"范围内没有任何轨道处于按下状态"才算一次松手。
 
@@ -29,7 +29,7 @@ var head_time: float = 0.0
 var tail_time: float = 0.0
 var speed_group: SpeedGroup = null
 
-var judge: IntervalJudge = null
+var judge: HoldJudge = null
 
 var _finished: bool = false
 # 多轨：各轨按键状态合成出的"范围内是否至少一条按住"
@@ -104,8 +104,39 @@ func _ready() -> void:
 	_auto_state = StateTimeline.new()
 	if game.is_autoplay():
 		_auto_state.record(head_time, true)
-	judge = IntervalJudge.new()
-	judge.setup(game.judgement_intervals(head_time, tail_time), head_time, true)
+	judge = HoldJudge.new()
+	judge.setup(game.judgement_intervals(head_time, tail_time), head_time)
+
+
+# ------------------------------------------------------------------ 判定器接口
+## 还能不能接收一次键盘按下（开头点击只认第一次；整条长按结束后不再接收）
+func accepts_press() -> bool:
+	return judge != null and not _finished and not judge.head_judged
+
+
+## 派发时用来比较"谁离这次按下最近"的判定时刻 = 长按头部时刻
+func press_target_time() -> float:
+	return head_time
+
+
+func is_judged() -> bool:
+	return _finished
+
+
+## 接收到一次键盘按下（主程序已按"范围内最近的未判定物件"筛过）——
+## 判定器给开头点击定档，其余区间照常在 _process 里推进。
+func on_press(press_time: float, _track: int) -> void:
+	if judge == null or _finished:
+		return
+	for entry in judge.on_press(press_time):
+		get_parent().add_interval_score(entry[1], _popup_position())
+
+
+## 长按的飘字位置：跨轨范围的中心上方
+func _popup_position() -> Vector3:
+	var game = get_parent()
+	return Vector3(game.lane_center_x(lane_start, lane_end),
+		game.TRACKS_Y[lane_start] + 0.3, -0.5)
 
 
 func game_far_z() -> float:
@@ -198,16 +229,19 @@ func _process(_delta: float) -> void:
 
 	# --- 判定 ---
 	var history := _judge_history(game, now)
-	var popup_position := Vector3(game.lane_center_x(lane_start, lane_end),
-		game.TRACKS_Y[lane_start] + 0.3, -0.5)
+	var popup := _popup_position()
+	# 自动播放：输入被忽略、没人会派发按键，开头点击直接按"正好命中"补一次
+	if game.is_autoplay() and not judge.head_judged and now >= head_time:
+		for entry in judge.on_press(head_time):
+			game.add_interval_score(entry[1], popup)
 	for entry in judge.step(now, history):
-		game.add_interval_score(entry[1], popup_position)
+		game.add_interval_score(entry[1], popup)
 
 	# 长按结束：所有延后判定立即收尾（按当前松手时长给判定）
 	if not _finished and now >= tail_time:
 		_finished = true
 		for entry in judge.finish(now, history):
-			game.add_interval_score(entry[1], popup_position)
+			game.add_interval_score(entry[1], popup)
 		queue_free()
 		return
 
