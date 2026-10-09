@@ -201,13 +201,13 @@ func _process(_delta: float) -> void:
 	var popup_position := Vector3(game.lane_center_x(lane_start, lane_end),
 		game.TRACKS_Y[lane_start] + 0.3, -0.5)
 	for entry in judge.step(now, history):
-		game.add_interval_score(entry[1], game.base_note_score(), popup_position)
+		game.add_interval_score(entry[1], popup_position)
 
 	# 长按结束：所有延后判定立即收尾（按当前松手时长给判定）
 	if not _finished and now >= tail_time:
 		_finished = true
 		for entry in judge.finish(now, history):
-			game.add_interval_score(entry[1], game.base_note_score(), popup_position)
+			game.add_interval_score(entry[1], popup_position)
 		queue_free()
 		return
 

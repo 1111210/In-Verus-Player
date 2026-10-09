@@ -12,6 +12,11 @@ var song_position_sec: float = 0.0
 var is_playing: bool = false
 # 分数
 var scores = 0
+# 计分用的"半倍权重"整数累加：Exact+/Exact = 2、Near = 1、Break = 0（单位 = 半个 1 倍分）。
+# 分数只在需要时由 score_value() 用一次除法算出，逐次累加的浮点误差（大数吃小数）
+# 因此完全不存在 —— 任意物量下的结果都与手算逐位一致。
+const SCORE_UNITS := {"Exact+": 2, "Exact": 2, "Near": 1, "Break": 0}
+var score_units: int = 0
 # 一个判定点的"一倍得分" = TOTAL_SCORE / 本谱面总判定数量（每局开始前算好）
 var base_score: float = 0.0
 var judge_point_count: int = 0
@@ -449,6 +454,7 @@ func _start_run() -> void:
 		bar_lines.timing = timing
 		bar_lines.span_ms = scroll_span_ms
 	scores = 0
+	score_units = 0
 	counts = {"Exact+": 0, "Exact": 0, "Near": 0, "Break": 0}
 	score_display.scores = 0
 	chart_note_count = _count_objects()
@@ -927,17 +933,10 @@ func spawn_slide(slide_data, group: SpeedGroup = null):
 func add_score(judgement: String, position: Vector3):
 	if counts.has(judgement):
 		counts[judgement] = int(counts[judgement]) + 1
-	# 计分：Exact+ = 1 倍 + 1 分附加分，Exact = 1 倍，Near = 0.5 倍，Break = 0
-	match judgement:
-		"Exact+":
-			scores += base_score + 1.0
-		"Exact":
-			scores += base_score
-		"Near":
-			scores += base_score * 0.5
-		"Break":
-			# Break 不加分
-			pass
+	# 计分：只累加整数权重（Exact+/Exact = 2、Near = 1、Break = 0，单位 = 半个 1 倍分），
+	# 分数由 score_value() 一次算出，避免逐次浮点累加的误差。
+	score_units += int(SCORE_UNITS.get(judgement, 0))
+	scores = score_value()
 	score_display.scores = int(round(scores))
 	# --- 生成判定文本特效 ---
 	show_judgement_popup(judgement, position)
@@ -1094,18 +1093,20 @@ func base_note_score() -> float:
 	return base_score
 
 
+## 当前分数：由整数权重与各档数量一次算出（含 Exact+ 的 1 分/点附加分）
+##   分数 = 1e8 × (2·Exact+ + 2·Exact + 1·Near) / (2·判定点) + Exact+ 个数
+func score_value() -> float:
+	var denominator := 2.0 * float(maxi(1, judge_point_count))
+	return TOTAL_SCORE * float(score_units) / denominator + float(int(counts.get("Exact+", 0)))
+
+
 ## 区间判定结算（长按 / 空域共用）：每个判定点与单键同权
 ## （Exact+ = 1 倍 + 1 分附加分、Exact = 1 倍、Near = 0.5 倍、Break = 0），并立即弹出飘字
-func add_interval_score(verdict: String, interval_share: float, position: Vector3 = Vector3.ZERO) -> void:
+func add_interval_score(verdict: String, position: Vector3 = Vector3.ZERO) -> void:
 	if counts.has(verdict):
 		counts[verdict] = int(counts[verdict]) + 1
-	match verdict:
-		"Exact+":
-			scores += interval_share + 1.0
-		"Exact":
-			scores += interval_share
-		"Near":
-			scores += interval_share * 0.5
+	score_units += int(SCORE_UNITS.get(verdict, 0))
+	scores = score_value()
 	score_display.scores = int(round(scores))
 	show_judgement_popup(verdict, position)
 

@@ -107,7 +107,7 @@ func _process(_delta):
 			_state.record(current_time, held)
 	var popup_position := Vector3(cursor_x, game.SKY_PLANE_Y + 0.35, -0.5)
 	for entry in judge.step(current_time, _state):
-		game.add_interval_score(entry[1], game.base_note_score(), popup_position)
+		game.add_interval_score(entry[1], popup_position)
 	if game.is_autoplay():
 		change_mesh_color(color_safe)        # 自动播放恒为"安全"配色
 	elif current_time < start_time:
@@ -121,7 +121,7 @@ func _process(_delta):
 	if not _finished and current_time >= end_time:
 		_finished = true
 		for entry in judge.finish(current_time, _state):
-			game.add_interval_score(entry[1], game.base_note_score(), popup_position)
+			game.add_interval_score(entry[1], popup_position)
 		queue_free()
 		return
 
