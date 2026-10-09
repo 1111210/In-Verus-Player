@@ -492,6 +492,14 @@ func _finish_run() -> void:
 	music_player.stop()
 	mode = Mode.RESULT
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	# 对账自检：实际产生的判定数量必须等于打分用的总判定点，
+	# 否则说明有判定点被漏掉（分母没变、分数就会偏低）。
+	var judged_total := 0
+	for key in counts:
+		judged_total += int(counts[key])
+	if judged_total != judge_point_count:
+		print("[结算] 判定数量对不上：实际产生 %d 个，打分用的总判定点 %d 个（差 %d）" % [
+			judged_total, judge_point_count, judged_total - judge_point_count])
 	ui.show_result(int(round(scores)), counts, chart_note_count, autoplay,
 		judge_point_count, base_score)
 	get_tree().paused = true
