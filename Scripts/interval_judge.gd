@@ -89,9 +89,15 @@ func finish(now: float, history: StateTimeline) -> Array:
 	var out: Array = []
 	if head_enabled:
 		# 这一段结束了：开头点击必须有个说法 —— 即便 ±300ms 窗口还没走完
-		# （持续时间不足 300ms 的长按 + 玩家始终没按）也要按当前情况判掉，
+		# （持续时间不足 300ms 的长按 + 玩家始终没按）也要判掉，
 		# 否则这一个判定点会凭空消失，实际判定数量就和"总判定点"对不上。
-		_judge_head(now, out, true)
+		#
+		# 这里**一律 Break**、不再回头看历史：能命中早在窗口内、长按结束前就被
+		# step() 判掉了（step 每帧都会拿同一段历史查同一个窗口），
+		# 走到这里就说明玩家没在"窗口内且长按结束前"按下 —— 也不该把别人的按键
+		# 或已经用过的一次按下再算一遍。
+		if not head_judged:
+			_set_head("Break", out)
 	while _next < intervals.size():
 		_evaluate(_next, out)
 		_next += 1
@@ -106,7 +112,7 @@ func finish(now: float, history: StateTimeline) -> Array:
 
 
 # ------------------------------------------------------------------ 开头点击
-func _judge_head(now: float, out: Array, force: bool = false) -> void:
+func _judge_head(now: float, out: Array) -> void:
 	if head_judged:
 		return
 	# 只看**已经发生**的按下（窗口右端不超过 now）：自动播放的合成时间线里事件
@@ -116,7 +122,7 @@ func _judge_head(now: float, out: Array, force: bool = false) -> void:
 	if press_time < 0.0:
 		# 开头必须有**一次落在 ±300ms 窗口内**的按下才算命中；
 		# 更早按下并一直按住不算（头部判 Break，主体区间仍照常判定）
-		if force or now > head_time + HEAD_WINDOW:
+		if now > head_time + HEAD_WINDOW:
 			_set_head("Break", out)
 		return
 	var diff := press_time - head_time
