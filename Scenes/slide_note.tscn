@@ -11,4 +11,5 @@ script = ExtResource("1_40hrh")
 
 [node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=868913750]
 transform = Transform3D(1, 0, 0, 0, 0.099999994, 0, 0, 0, 0.1, 0, 0.25, 0)
+transparency = 0.4
 mesh = SubResource("PrismMesh_40hrh")
