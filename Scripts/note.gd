@@ -48,7 +48,7 @@ func _ready() -> void:
 	_view_phase = game.view_phase()
 	var layer: int = game.LAYER_SINGLE_TAP if lane_start == lane_end else game.LAYER_MULTI_TAP
 	_draw_order = game.layer_priority(layer, lane_end - lane_start + 1)
-	_active_window = game.schedule_activation(self, target_time, target_time, false,
+	_active_window = game.schedule_activation(self, target_time, target_time,
 		game.ground_plane_y(lane_start, lane_end))
 
 

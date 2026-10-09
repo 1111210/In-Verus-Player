@@ -27,8 +27,7 @@ var region_right: float = 0.0
 func _ready():
 	var game = get_parent()
 	_view_phase = game.view_phase()
-	_active_window = game.schedule_activation(self, target_time, target_time, false,
-		game.SKY_PLANE_Y)
+	_active_window = game.schedule_activation(self, target_time, target_time, game.SKY_PLANE_Y)
 	# 给它一个独特的颜色
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.5, 0.5, 1.0, 0.7)

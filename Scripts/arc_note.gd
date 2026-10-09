@@ -54,7 +54,7 @@ func _ready():
 	var game = get_parent()
 	_view_phase = game.view_phase()
 	# 近端用 max(now, start)（"已经过去的部分不显示"），与 _process 里的判据一致
-	_active_window = game.schedule_activation(self, start_time, end_time, true, game.SKY_PLANE_Y)
+	_active_window = game.schedule_activation(self, start_time, end_time, game.SKY_PLANE_Y)
 	# 材质只建一次：重建网格时不会丢掉当前的高亮颜色状态。
 	# 着色器里丢掉世界 z > 0 的片元 = 只画"还没判到"的那一段：
 	# 判定线之后的（时间已经过去的）部分不显示，也不需要每帧重建网格。

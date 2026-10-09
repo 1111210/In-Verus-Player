@@ -68,7 +68,7 @@ func _ready() -> void:
 	_view_phase = game.view_phase()
 	_plane_y = game.ground_plane_y(lane_start, lane_end)
 	# 长按的可见范围用两端判定时刻（与 _process 里的 in_view 判据一致）
-	_active_window = game.schedule_activation(self, head_time, tail_time, false, _plane_y)
+	_active_window = game.schedule_activation(self, head_time, tail_time, _plane_y)
 	# 分片材质来自场景，但每个实例各复制一份：着色器里的 far_z 是常量，
 	# 近端裁剪阈值（near_z）则按本物件所在轨道的平面高度填写 —— 见 _update_near_clip
 	var far_z := game_far_z()

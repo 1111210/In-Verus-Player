@@ -575,10 +575,9 @@ var _activation_sorted: bool = true
 ## 各物件在 _ready 里调用：预计算"什么时候需要参与游戏循环"，
 ## 还没到时间的先 set_process(false)（位置/可见性/判定全都停掉），到点再由
 ## _run_activation_queue 唤醒。返回 [起, 止]，物件自己用它判断什么时候可以彻底停掉。
-func schedule_activation(obj, head_sec: float, tail_sec: float,
-		clamp_head: bool, plane_y: float) -> Vector2:
+func schedule_activation(obj, head_sec: float, tail_sec: float, plane_y: float) -> Vector2:
 	var window: Vector2 = VisibleWindow.compute(self, obj.speed_group,
-		head_sec, tail_sec, clamp_head, plane_y)
+		head_sec, tail_sec, plane_y)
 	if song_position_sec < window.x:
 		# 还没到窗口：连"显示"也一起关掉（节点默认 visible = true，
 		# 不关的话它会被当成可见物体送去渲染，白白多出一堆绘制调用）
