@@ -27,8 +27,8 @@ var _state: StateTimeline = null
 var _finished: bool = false
 
 # 画面上"安全 / 危险"两种颜色（空域：在区域内 = 安全；禁区反过来）
-var color_safe := Color(0.3, 0.5, 1.0, 0.7)
-var color_danger := Color(0.3, 0.5, 1.0, 0.7)
+var color_safe := Color(0.7, 0.5, 1.0, 0.5)
+var color_danger := Color(0.7, 0.5, 1.0, 0.5)
 # 本物件所在图层（见 GameMain 的 LAYER_* 常量，与编辑器图层顺序一致）
 var note_layer: int = -1
 
@@ -90,9 +90,11 @@ func _process(_delta):
 	# z 范围用"当前时刻 -> 结束"这一段算，因为时间过去的部分本来就不显示。
 	# 可见时每帧算；远在轨道之外时隔帧算（判定逻辑不受影响，仍然每帧跑）。
 	if game.view_due(visible, _view_phase):
-		var z_near: float = game.z_for_time(maxf(current_time, start_time), speed_group)
-		var z_far: float = game.z_for_time(end_time, speed_group)
-		visible = game.in_view(minf(z_near, z_far), maxf(z_near, z_far), game.SKY_PLANE_Y)
+		# 还没显示的那一段 = [max(now, start), end]；中段折点（流速反向处）可能比
+		# 两端更靠近/更远离判定线，必须一起算，否则会被误判成不可见（见 z_range_of_samples）
+		var z_range: Vector2 = game.z_range_of_samples(maxf(current_time, start_time),
+			end_time, speed_group)
+		visible = game.in_view(z_range.x, z_range.y, game.SKY_PLANE_Y)
 	if visible:
 		_update_clip(game, current_time)
 

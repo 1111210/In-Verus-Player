@@ -56,16 +56,18 @@ static func compute(game, group, head_sec: float, tail_sec: float,
 		var v: float = cuts[i + 1]
 		if v - u < 1e-9:
 			continue
-		# 两个采样端点的 z（段内 affine，所以端点值就够解出交叉时刻）
-		var a_u := _anchor(u, head_sec, tail_sec, clamp_head)
-		var a_v := _anchor(v, head_sec, tail_sec, clamp_head)
-		var za_u := _z(span, spawn_z, group, u, a_u.x)
-		var za_v := _z(span, spawn_z, group, v, a_v.x)
-		var zb_u := _z(span, spawn_z, group, u, a_u.y)
-		var zb_v := _z(span, spawn_z, group, v, a_v.y)
-		# "两个都太远"（z 比轨道远端还远）与"两个都太近"（越过画面下边界）
-		var far := _intersect(_below(u, v, za_u, za_v, spawn_z), _below(u, v, zb_u, zb_v, spawn_z))
-		var near := _intersect(_above(u, v, za_u, za_v, near_z), _above(u, v, zb_u, zb_v, near_z))
+		# 这一段 now ∈ [u, v] 上要检查的采样时刻：近端锚点 + 远端 + 中间的流速折点。
+		# 反向流速时**中段折点**可能是整条物件里唯一可见的部分，只看两端会漏掉。
+		var anchors := _anchor_times(u, v, head_sec, tail_sec, clamp_head, group)
+		# "所有采样点都太远"（z 比轨道远端还远）与"都太近"（越过画面下边界）
+		# 各自是若干区间的交集；从 [u, v] 里扣掉这两段就是可见的那一段。
+		var far := Vector2(u, v)
+		var near := Vector2(u, v)
+		for t in anchors:
+			var z_u := _z(span, spawn_z, group, u, t)
+			var z_v := _z(span, spawn_z, group, v, t)
+			far = _intersect(far, _below(u, v, z_u, z_v, spawn_z))
+			near = _intersect(near, _above(u, v, z_u, z_v, near_z))
 		# 可见 = [u, v] 扣掉这两段
 		var visible := _subtract(_subtract([Vector2(u, v)], far), near)
 		for piece in visible:
@@ -83,12 +85,21 @@ static func compute(game, group, head_sec: float, tail_sec: float,
 	return Vector2(from, to)
 
 
-## 该时刻用于判定可见性的两个"锚点"时刻
-static func _anchor(now: float, head_sec: float, tail_sec: float, clamp_head: bool) -> Vector2:
+## 在 now ∈ [u, v] 这一段上、物件**可能画出来**的采样时刻：
+## 近端锚点（空域/禁区是 max(now, start)，长按是 head）+ 远端 tail + 中间的流速段起点。
+## [u, v] 内不含流速段起点，所以这一组采样在整个小段里是固定的。
+static func _anchor_times(u: float, v: float, head_sec: float, tail_sec: float,
+		clamp_head: bool, group) -> PackedFloat64Array:
 	var a: float = head_sec
 	if clamp_head:
-		a = maxf(now, head_sec)
-	return Vector2(a, tail_sec)
+		a = maxf(v, head_sec)
+	var out := PackedFloat64Array()
+	out.append(a)
+	out.append(tail_sec)
+	if group != null:
+		for cut in group.segment_starts_between(a, tail_sec):
+			out.append(cut)
+	return out
 
 
 ## 以 now 为参考时刻、判定时刻 t 的物件位置 z。

@@ -733,6 +733,29 @@ func z_from_scroll_ms(distance_ms: float) -> float:
 func z_for_time(judge_time: float, group: SpeedGroup = null) -> float:
 	return z_from_scroll_ms(scroll_ms(song_position_sec, judge_time, group))
 
+
+## 持续型物件（长按 / 空域 / 禁区）此刻的 z 范围：把 [from_sec, to_sec] 这一段里
+## 所有**折点**都算上（两端 + 中间的流速段起点），而不是只看两端。
+## 反向流速下中段的转折点可能比两端都更靠近或更远离判定线 —— 例如"先快速正向、
+## 再快速反向"时，转折点可能是整条物件里唯一落在画面内的部分；只看两端会把这种
+## 物件误判成不可见（长按会整条消失）。z(t) 在折点之间是线性的，所以极值一定出现
+## 在折点上。
+func z_range_of_samples(from_sec: float, to_sec: float, group: SpeedGroup = null) -> Vector2:
+	var lo := INF
+	var hi := -INF
+	var samples := PackedFloat64Array()
+	samples.append(from_sec)
+	if group != null:
+		for cut in group.segment_starts_between(from_sec, to_sec):
+			samples.append(cut)
+	samples.append(to_sec)
+	for t in samples:
+		var z: float = z_for_time(t, group)
+		lo = minf(lo, z)
+		hi = maxf(hi, z)
+	return Vector2(lo, hi)
+
+
 # ---------------------------------------------------------------- 物件
 ## 物件一次建好、常驻场景，每帧只按"是否落在可见范围"决定显示 ——
 ## 这正是编辑器演示视图的做法（visible_notes 每帧重算可见性）。

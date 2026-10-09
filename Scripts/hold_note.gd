@@ -186,9 +186,12 @@ func _process(_delta: float) -> void:
 	# 可见性优先：整条长按的 z 范围与可视范围不相交时，跳过每帧分片变换更新
 	# （可见时每帧算；远在轨道之外时隔帧算 —— 判定逻辑不受影响，仍然每帧跑）
 	if game.view_due(visible, _view_phase):
-		var z_head_now: float = game.z_for_time(head_time, speed_group)
-		var z_tail_now: float = game.z_for_time(tail_time, speed_group)
-		visible = game.in_view(minf(z_head_now, z_tail_now), maxf(z_head_now, z_tail_now), _plane_y)
+		# 长按实际画出来的那一段 = [clamp(now, head, tail), tail]（见 _update_pieces），
+		# 而且中段折点可能比两端更靠近/更远离判定线 —— 直接按这段取 z 范围
+		# （用未钳制的首尾会把"两端都出了画面、只有中段可见"的长按整条判成不可见）
+		var z_range: Vector2 = game.z_range_of_samples(
+			clampf(now, head_time, tail_time), tail_time, speed_group)
+		visible = game.in_view(z_range.x, z_range.y, _plane_y)
 	if visible:
 		_update_near_clip(game)
 		_update_pieces(game)
