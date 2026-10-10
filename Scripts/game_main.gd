@@ -166,6 +166,10 @@ func _ready():
 	track_keys = []
 	for i in range(6):
 		track_keys.append(StateTimeline.new())
+	# 每条轨道的按键指示副本（场景里已备好、默认隐藏，见 _set_track_light）
+	_track_lights = []
+	for i in range(6):
+		_track_lights.append(get_node_or_null("Tracks/TrackLit%d" % i))
 	# 先建好默认速度组与空的 timing：菜单阶段的小节线 / 位置换算都依赖它们
 	_build_speed_groups()
 	# 鼠标可达范围以这里为准（SkyCursor 自身不再写死）
@@ -248,6 +252,7 @@ func _on_menu_pressed() -> void:
 	is_playing = false
 	music_player.stop()
 	ui.show_menu()
+	_clear_track_lights()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	get_tree().paused = true
 
@@ -271,6 +276,7 @@ func _start_run() -> void:
 	# 输入端状态复位：上一局的待派发按键与鼠标线段都不能带进新的一局
 	_pending_presses.clear()
 	_mouse_seg_valid = false
+	_clear_track_lights()
 	scroll_span_ms = DEFAULT_SCROLL_SPAN_MS / maxf(0.05, speed_multiplier)
 	_build_speed_groups()
 	# 时间边界要先算：物件的活跃窗口（schedule_window）依赖 _first_note_time /
@@ -323,6 +329,7 @@ func _finish_run() -> void:
 	is_playing = false
 	music_player.stop()
 	mode = Mode.RESULT
+	_clear_track_lights()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	# 对账自检：实际产生的判定数量必须等于打分用的总判定点，
 	# 否则说明有判定点被漏掉（分母没变、分数就会偏低）。
@@ -803,13 +810,35 @@ func _input(event):
 			track_keys[i].record(stamp, true)
 			# 按下事件先攒起来，等 _process 里统一派发给物件（那时激活/清场都已经做完）
 			_pending_presses.append([stamp, i])
+			_set_track_light(i, true)          # 按键指示：点亮这条轨道
 		elif event.is_action_released(action):
 			track_keys[i].record(song_time_now(), false)
+			_set_track_light(i, false)
 
 
 ## 某条轨道的按键时间线（长按判定查询用）
 func track_history(track: int) -> StateTimeline:
 	return track_keys[track]
+
+
+# --- 按键指示：每条轨道一个半透明冷白的副本（见 Scenes/game_main.tscn 里的 TrackLit*）---
+var _track_lights: Array = []
+
+
+## 点亮 / 熄灭某条轨道的按键指示
+func _set_track_light(track: int, on: bool) -> void:
+	if track < 0 or track >= _track_lights.size():
+		return
+	var light = _track_lights[track]
+	if is_instance_valid(light):
+		light.visible = on
+
+
+## 全部熄灭（开局、进结算、回菜单时调用，避免把上一局的状态带过去）
+func _clear_track_lights() -> void:
+	for light in _track_lights:
+		if is_instance_valid(light):
+			light.visible = false
 
 
 ## 第 lane 轨的摆放（单键/长按原本把这三个量直接写到节点上；多轨时改为烘焙进网格）。
