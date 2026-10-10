@@ -1,37 +1,42 @@
-# Godot 4+ specific ignores
+# ================================================================ 引擎 / 编辑器
+# 本机导入缓存与编辑器状态（每台机器各自生成，不进仓库）
 .godot/
 .nomedia
 
-# Godot-specific ignores
+# Godot 生成物
 .import/
 export.cfg
 export_credentials.cfg
-
-# Imported translations (automatically generated from CSV files)
 *.translation
 
-# Mono-specific ignores
+# Mono / C# 构建产物
 .mono/
 data_*/
 mono_crash.*.json
+
+# 导出目录
 /Dist
 
-# ---------------------------------------------------------------- 本地内容
-# 谱面与音频：由编辑器 In Verus 导出，留在各自机器上，不进仓库
-/Charts
+# ================================================================ 与运行无关的本地内容
+# 谱面与音频：由编辑器 In Verus 导出，留在各自机器上
+/Charts/
 
-# 本地分析 / 探针产物（日志、截帧、临时工程）
+# 本地分析 / 探针产物：日志、截帧、临时工程
 .analysis/
 *.log
 *.tmp
+*.bak
 
-# 开发期自测脚本（用 godot --script 手动跑，不入仓库；文件照常留在本机）
+# 开发期自测脚本与回归工具（godot --script 手动跑，文件照常留在本机）
 /tests/
 
 # 下载的第三方工具包（需要时自己再下）
 godot-git-plugin-*.zip
 
-# 系统垃圾文件
+# ================================================================ 编辑器 / 系统垃圾
+.vscode/
+.idea/
+*.code-workspace
 .DS_Store
 Thumbs.db
 desktop.ini
