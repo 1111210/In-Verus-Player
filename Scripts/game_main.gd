@@ -738,12 +738,12 @@ func spawn_slide(slide_data, group: SpeedGroup = null):
 	var slide_instance = SLIDE_NOTE_SCENE.instantiate()
 	# 1. 传递基础信息
 	slide_instance.target_time = slide_data[0]
-	slide_instance.direction = slide_data[3] # 只用于楔形朝向的视觉翻转，不参与判定
+	# 方向：-1 = 左滑、+1 = 右滑。既决定显示哪个楔形（薄端→厚端 = 滑动方向），
+	# 也用于判定时筛掉反向滑动（见 SlideNote.on_swipe）
+	slide_instance.direction = slide_data[3]
 	slide_instance.speed_group = group if group != null else default_speed_group
-	# 2. 设置 Note 的宽度和方向
-	# slide_data[2] 是谱面中定义的宽度
-	# slide_data[3] 是方向 (-1 或 1)
-	slide_instance.scale.x = slide_data[2] * slide_data[3]
+	# 2. 设置 Note 的宽度（slide_data[2]）；方向不再用负缩放表达，改由显示的楔形决定
+	slide_instance.scale.x = slide_data[2]
 	# 3. 设置 Note 的位置
 	slide_instance.position.x = slide_data[1]
 	slide_instance.position.y = 0.675 

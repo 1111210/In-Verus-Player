@@ -2,14 +2,23 @@
 
 [ext_resource type="Script" uid="uid://b2yoegy30vn8l" path="res://Scripts/slide_note.gd" id="1_40hrh"]
 
-[sub_resource type="PrismMesh" id="PrismMesh_40hrh"]
+[sub_resource type="PrismMesh" id="PrismMesh_left"]
+left_to_right = 0.0
+size = Vector3(1, 5, 0.05)
+
+[sub_resource type="PrismMesh" id="PrismMesh_right"]
 left_to_right = 1.0
 size = Vector3(1, 5, 0.05)
 
 [node name="SlideNote" type="Node3D" unique_id=662719006]
 script = ExtResource("1_40hrh")
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=868913750]
+[node name="MeshLeft" type="MeshInstance3D" parent="." unique_id=868913751]
 transform = Transform3D(1, 0, 0, 0, 0.099999994, 0, 0, 0, 0.1, 0, 0.25, 0)
 transparency = 0.4
-mesh = SubResource("PrismMesh_40hrh")
+mesh = SubResource("PrismMesh_left")
+
+[node name="MeshRight" type="MeshInstance3D" parent="." unique_id=868913750]
+transform = Transform3D(1, 0, 0, 0, 0.099999994, 0, 0, 0, 0.1, 0, 0.25, 0)
+transparency = 0.4
+mesh = SubResource("PrismMesh_right")
