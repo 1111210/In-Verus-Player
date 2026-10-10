@@ -47,9 +47,6 @@ var _clip_materials: Array[ShaderMaterial] = []
 var _clip_near_z: float = -INF
 # 隔帧计算的相位
 var _view_phase: int = 0
-# 预计算的活跃窗口 [起, 止]：窗口之外本物件完全不参与逐帧循环
-var _active_window: Vector2 = Vector2(-INF, INF)
-
 @onready var _piece_body_single: MeshInstance3D = $PieceBodySingle
 @onready var _piece_body_middle: MeshInstance3D = $PieceBodyMiddle
 @onready var _piece_body_edge_left: MeshInstance3D = $PieceBodyEdgeLeft
@@ -67,8 +64,8 @@ func _ready() -> void:
 	position = Vector3.ZERO
 	_view_phase = game.view_phase()
 	_plane_y = game.ground_plane_y(lane_start, lane_end)
-	# 长按的可见范围用两端判定时刻
-	_active_window = game.schedule_activation(self, head_time, tail_time, _plane_y)
+	# 长按的激活时刻用两端判定时刻
+	game.schedule_activation(self, head_time, tail_time, _plane_y)
 	# 分片材质来自场景，但每个实例各复制一份：着色器里的 far_z 是常量，
 	# 近端裁剪阈值则按本物件所在轨道的平面高度填写 —— 见 _update_near_clip
 	var far_z := game_far_z()
@@ -208,11 +205,9 @@ func judgement_point_count() -> int:
 
 func _process(_delta: float) -> void:
 	var game = get_parent()
-	var now: float = game.song_position_sec
-	# 活跃窗口走完就彻底停掉
-	if now > _active_window.y:
-		set_process(false)
+	if _finished:
 		return
+	var now: float = game.song_position_sec
 
 	# 可见性优先：整条长按的 z 范围与可视范围不相交时，跳过每帧分片变换更新
 	#
@@ -242,7 +237,7 @@ func _process(_delta: float) -> void:
 		_finished = true
 		for entry in judge.finish(now, history):
 			game.add_interval_score(entry[1], popup)
-		queue_free()
+		game.mark_for_destroy(self)
 		return
 
 ## 每帧只叠加 z：身体沿 z 拉伸到头尾距离，头部贴在头部时刻。

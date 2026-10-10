@@ -341,6 +341,7 @@ func _clear_objects() -> void:
 	_activation_queue.clear()
 	_activation_index = 0
 	_activation_sorted = true
+	_pending_destroy.clear()
 
 
 func _count_objects() -> int:
@@ -386,23 +387,45 @@ var _activation_index: int = 0
 var _activation_sorted: bool = true
 
 
-## 各物件在 _ready 里调用：预计算"什么时候需要参与游戏循环"，
-## 还没到时间的先 set_process(false)，到点再由
-## _run_activation_queue 唤醒。返回 [起, 止]，物件自己用它判断什么时候可以彻底停掉。
-func schedule_activation(obj, head_sec: float, tail_sec: float, plane_y: float) -> Vector2:
-	var window: Vector2 = VisibleWindow.compute(self, obj.speed_group,
+## 各物件在 _ready 里调用：登记自己的**激活时刻**。还没到就先 set_process(false)，
+## 到点由 _run_activation_queue 唤醒；激活之后物件一直跑到判定完成、自己登记销毁。
+## 返回激活时刻（秒），仅供物件自己参考。
+func schedule_activation(obj, head_sec: float, tail_sec: float, plane_y: float) -> float:
+	var activation: float = VisibleWindow.activation_time(self, obj.speed_group,
 		head_sec, tail_sec, plane_y)
-	if song_position_sec < window.x:
-		# 还没到窗口：连"显示"也一起关掉
-		#
+	if song_position_sec < activation:
+		# 还没到激活时刻：连"显示"也一起关掉
 		obj.visible = false
 		obj.set_process(false)
-		_activation_queue.append([window.x, obj])
+		_activation_queue.append([activation, obj])
 		_activation_sorted = false
-	elif song_position_sec > window.y:
-		obj.visible = false
-		obj.set_process(false)
-	return window
+	return activation
+
+
+# ---------------------------------------------------------------- 待销毁列表
+# 物件判定完成后调用 mark_for_destroy() 登记自己；主程序在**下一帧开头**统一销毁，
+# 这样销毁时机与帧循环解耦，卡顿把时钟拉跳时也不会漏掉。
+var _pending_destroy: Array = []
+
+
+## 物件判定完毕（不可能再产生判定）时登记销毁：立刻隐藏，下一帧开头真正释放
+func mark_for_destroy(obj) -> void:
+	if obj == null or not is_instance_valid(obj):
+		return
+	if _pending_destroy.has(obj):
+		return
+	obj.visible = false
+	_pending_destroy.append(obj)
+
+
+## 每帧开头统一销毁上一帧登记的物件
+func _flush_destroy_queue() -> void:
+	if _pending_destroy.is_empty():
+		return
+	for obj in _pending_destroy:
+		if is_instance_valid(obj):
+			obj.queue_free()
+	_pending_destroy.clear()
 
 
 func _run_activation_queue() -> void:
@@ -451,6 +474,8 @@ func _load_audio(path: String) -> AudioStream:
 	return null
 
 func _process(delta):
+	# 每帧开头先销毁上一帧判定完成、登记待销毁的物件
+	_flush_destroy_queue()
 	if mode != Mode.PLAYING or not is_playing:
 		return
 	

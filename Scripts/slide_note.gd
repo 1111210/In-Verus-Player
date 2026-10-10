@@ -26,9 +26,6 @@ var speed_group: SpeedGroup = null
 var judge: SlideJudge = null
 # 隔帧计算的相位
 var _view_phase: int = 0
-# 预计算的活跃窗口 [起, 止]：窗口之外本物件完全不参与逐帧循环
-var _active_window: Vector2 = Vector2(-INF, INF)
-
 # 滑键的横向区域：中心 ± 宽度/2
 var region_left: float = 0.0
 var region_right: float = 0.0
@@ -37,7 +34,7 @@ var region_right: float = 0.0
 func _ready():
 	var game = get_parent()
 	_view_phase = game.view_phase()
-	_active_window = game.schedule_activation(self, target_time, target_time, game.SKY_PLANE_Y)
+	game.schedule_activation(self, target_time, target_time, game.SKY_PLANE_Y)
 	# 按方向只显示一个楔形：左滑 = 半透明黄，右滑 = 半透明绿
 	var is_left: bool = direction < 0
 	var mesh: MeshInstance3D = mesh_left if is_left else mesh_right
@@ -75,11 +72,9 @@ func on_swipe(from_x: float, to_x: float, now: float) -> void:
 
 func _process(_delta):
 	var game = get_parent()
-	var current_time: float = game.song_position_sec
-	# 活跃窗口走完就彻底停掉
-	if current_time > _active_window.y:
-		set_process(false)
+	if judge == null or judge.finalized:
 		return
+	var current_time: float = game.song_position_sec
 
 	# 位置：与单键、空域同一套速度组映射；
 	# 可见时每帧算，远在轨道之外时隔帧算
@@ -117,4 +112,4 @@ func is_judged() -> bool:
 func _finish(verdict: String) -> void:
 	# Break 0 分，其余按单键同一套分值；飘字走公共入口
 	get_parent().add_score(verdict, global_position)
-	queue_free()
+	get_parent().mark_for_destroy(self)

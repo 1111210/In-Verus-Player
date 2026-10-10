@@ -32,8 +32,6 @@ var judged: bool = false
 var judge: TapJudge = null
 # 隔帧计算的相位
 var _view_phase: int = 0
-# 预计算的活跃窗口 [起, 止]：窗口之外本物件完全不参与逐帧循环
-var _active_window: Vector2 = Vector2(-INF, INF)
 # 本物件在绘制顺序里的名次
 var _draw_order: int = 0
 # 每提升一名，分片沿 y 抬高一点点
@@ -52,7 +50,7 @@ func _ready() -> void:
 	_draw_order = game.layer_priority(layer, lane_end - lane_start + 1)
 	judge = TapJudge.new()
 	judge.setup(target_time)
-	_active_window = game.schedule_activation(self, target_time, target_time,
+	game.schedule_activation(self, target_time, target_time,
 		game.ground_plane_y(lane_start, lane_end))
 
 
@@ -80,8 +78,7 @@ func on_press(press_time: float, track: int) -> void:
 	var game = get_parent()
 	game.add_score(judge.verdict_for(press_time),
 		Vector3(game.TRACKS_X[track], game.TRACKS_Y[track] + 0.3, -0.5))
-	visible = false
-	queue_free()
+	game.mark_for_destroy(self)
 
 
 func covers_lane(lane: int) -> bool:
@@ -128,11 +125,9 @@ func _add_piece(template: MeshInstance3D, xf: Transform3D) -> void:
 
 func _process(_delta):
 	var game = get_parent()
-	var current_time: float = game.song_position_sec
-	# 活跃窗口走完就彻底停掉
-	if current_time > _active_window.y:
-		set_process(false)
+	if judged:
 		return
+	var current_time: float = game.song_position_sec
 
 	# 位置：判定时刻落在判定线上，其它时刻按 D(t) = ∫_t^{t_judge} v du 反推。
 	# 与编辑器演示视图同一套算法 —— 变速时**已经在场上的物件**也会立刻重排。
@@ -148,16 +143,15 @@ func _process(_delta):
 		if current_time >= target_time:
 			game.add_score("Exact+", _popup_position(game))
 			judged = true
-			queue_free()
+			game.mark_for_destroy(self)
 			return
 		return
 
-	# 判定窗口结束后按**时间**回收
+	# 判定窗口走完仍没人按 -> Break，然后交给主程序销毁
 	if current_time > target_time + TapJudge.WINDOW:
-		print("Break!")
 		game.add_score("Break", _popup_position(game))
 		judged = true
-		queue_free()
+		game.mark_for_destroy(self)
 		return
 
 

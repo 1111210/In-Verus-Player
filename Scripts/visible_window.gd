@@ -1,9 +1,11 @@
 class_name VisibleWindow
 extends RefCounted
 
-## 预先算出物件的**活跃窗口** [起, 止]：物件的"显示"与"判定"都只可能落在里面。
-## 窗口之外对象直接 set_process(false) —— 正式游戏里它完全不参与逐帧循环：
-## 不用算位置、不用算可见性，判定也已经在窗口内跑完了。
+## 预先算出物件的**激活时刻**：从这一刻起它才需要参与逐帧循环。
+##
+## 激活之后物件一直处理到自己判定完成、由主程序销毁（见 GameMain.mark_for_destroy）——
+## 这里**不再有"活跃窗口结束"的概念**：时钟被卡顿拉跳时，"窗口结束就 set_process(false)"
+## 会让物件永远停在画面上，既不更新也不再判定、更不会消失。
 ##
 ## 持续型物件的做法：
 ##  1. 取一组**采样时刻**：物件两端**加上持续时间内速度组的每一次
@@ -28,9 +30,8 @@ const JUDGE_PAD := 0.7
 const PAD := 0.5
 
 
-## head_sec/tail_sec：物件两端的判定时刻。
-## 返回 Vector2(active_from, active_to)。
-static func compute(game, group, head_sec: float, tail_sec: float, plane_y: float) -> Vector2:
+## head_sec/tail_sec：物件两端的判定时刻。返回激活时刻（秒）。
+static func activation_time(game, group, head_sec: float, tail_sec: float, plane_y: float) -> float:
 	var span: float = maxf(1.0, float(game.scroll_span_ms))
 	var spawn_z: float = float(game.NOTE_SPAWN_Z)
 	# 近端阈值留足余量：窗口尺寸变化时 near_clip 会跟着变，宁可把窗口放宽一点
@@ -61,25 +62,19 @@ static func compute(game, group, head_sec: float, tail_sec: float, plane_y: floa
 		for cut in group.segment_starts_between(lo_time, hi_time):
 			samples.append(cut)
 
-	# 每个采样点各自的可见区间，取并集
+	# 每个采样点各自的可见区间，只取最早的起点
 	var visible_from: float = INF
-	var visible_to: float = -INF
 	for s in samples:
 		var point_window := _point_window(span, spawn_z, near_z, group, s, cuts)
 		if point_window.x > point_window.y:
 			continue
 		visible_from = minf(visible_from, point_window.x)
-		visible_to = maxf(visible_to, point_window.y)
 
-	# 窗口必须同时覆盖"判定要跑"的那一段
+	# 激活时刻 = min(判定要跑的最早时刻, 最早可见时刻)
 	var from: float = lo_time - JUDGE_PAD
-	var to: float = hi_time + JUDGE_PAD
 	if visible_from != INF:
 		from = minf(from, visible_from)
-		to = maxf(to, visible_to)
-	from = maxf(from - PAD, search_lo)
-	to = minf(to + PAD, search_hi)
-	return Vector2(from, to)
+	return maxf(from - PAD, search_lo)
 
 
 ## 单个采样时刻 s 的可见区间：now 落在哪些小段里时 z(now, s) 落在 [spawn, near] 内。

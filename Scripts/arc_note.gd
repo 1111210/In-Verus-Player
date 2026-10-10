@@ -47,15 +47,11 @@ var _mesh_span: float = 1.0
 var _clip_near_z: float = -INF
 # 隔帧计算的相位
 var _view_phase: int = 0
-# 预计算的活跃窗口 [起, 止]：窗口之外本物件完全不参与逐帧循环
-var _active_window: Vector2 = Vector2(-INF, INF)
-
-
 func _ready():
 	var game = get_parent()
 	_view_phase = game.view_phase()
-	# 近端用 max(now, start)，与 _process 里的判据一致
-	_active_window = game.schedule_activation(self, start_time, end_time, game.SKY_PLANE_Y)
+	# 激活时刻按两端判定时刻算
+	game.schedule_activation(self, start_time, end_time, game.SKY_PLANE_Y)
 	# 材质只建一次：重建网格时不会丢掉当前的高亮颜色状态。
 	# 着色器里丢掉世界 z > 0 的片元 = 只画"还没判到"的那一段：
 	# 判定线之后的部分不显示，也不需要每帧重建网格。
@@ -82,11 +78,9 @@ func _ready():
 
 func _process(_delta):
 	var game = get_parent()
-	var current_time: float = game.song_position_sec
-	# 活跃窗口走完就彻底停掉
-	if current_time > _active_window.y:
-		set_process(false)
+	if _finished:
 		return
+	var current_time: float = game.song_position_sec
 
 	# 可见性优先：整条飘带的 z 范围与可视范围不相交就直接跳过。
 	# z 范围用"当前时刻 -> 结束"这一段算，因为时间过去的部分本来就不显示。
@@ -121,7 +115,7 @@ func _process(_delta):
 		_finished = true
 		for entry in judge.finish(current_time, _state):
 			game.add_interval_score(entry[1], popup_position)
-		queue_free()
+		game.mark_for_destroy(self)
 		return
 
 ## ------------------------------------------------------------------ 判定器接口
