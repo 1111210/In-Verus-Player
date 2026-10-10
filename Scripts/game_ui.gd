@@ -6,13 +6,10 @@ extends CanvasLayer
 
 signal chart_selected(path: String)
 signal start_pressed(delay_ms: float, speed: float)
-signal example_pressed(delay_ms: float, speed: float, index: int)
 signal retry_pressed()
 signal menu_pressed()
 
 const PANEL_WIDTH := 560.0
-# 编辑器里自带的两个示例谱面
-const EXAMPLE_LABELS := ["demo", "test"]
 # 结算界面里判定数量的显示顺序
 const COUNT_ORDER := ["Exact+", "Exact", "Near", "Break"]
 
@@ -215,17 +212,6 @@ func _build_start_panel() -> void:
 	_start_button.disabled = true
 	_start_button.pressed.connect(func(): start_pressed.emit(delay_ms(), speed_multiplier()))
 	box.add_child(_start_button)
-
-	# 示例谱面：读本机 res://Charts/ 里的文件
-	var examples := HBoxContainer.new()
-	examples.add_theme_constant_override("separation", 12)
-	for index in GameUI.EXAMPLE_LABELS.size():
-		var button := Button.new()
-		button.text = "示例：%s" % GameUI.EXAMPLE_LABELS[index]
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.pressed.connect(func(): example_pressed.emit(delay_ms(), speed_multiplier(), index))
-		examples.add_child(button)
-	box.add_child(examples)
 
 	_hint_label = Label.new()
 	_hint_label.text = ""

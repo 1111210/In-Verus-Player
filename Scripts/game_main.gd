@@ -52,11 +52,6 @@ const FORBIDDEN_NOTE_SCENE = preload("res://Scenes/forbidden_note.tscn")
 const HOLD_INTERVAL_BEATS = 0.5
 # 进入游戏后先跑这么久的预备时间
 const LEAD_IN_SECONDS = 3.0
-# 本地示例谱面
-const EXAMPLE_CHARTS := [
-	"res://Charts/demo/demo.json",
-	"res://Charts/test/chart.json",
-]
 # 鼠标可达范围：SkyCursor 的移动范围与谱面横坐标换算都以它为准
 # 编辑器谱面里的 0..1 合法区就映射到这个区间。
 const SKY_MIN_X := -3.5
@@ -181,7 +176,6 @@ func _ready():
 	ui.process_mode = Node.PROCESS_MODE_ALWAYS
 	ui.chart_selected.connect(_on_chart_selected)
 	ui.start_pressed.connect(_on_start_pressed)
-	ui.example_pressed.connect(_on_example_pressed)
 	ui.retry_pressed.connect(_on_retry_pressed)
 	ui.menu_pressed.connect(_on_menu_pressed)
 	ui.show_menu()
@@ -223,23 +217,6 @@ func _on_start_pressed(delay_ms: float, speed: float) -> void:
 		ui.set_hint("还没有选择谱面。")
 		return
 	chart_info = _pending_chart
-	_start_run()
-
-
-## 直接玩编辑器自带的示例谱面
-func _on_example_pressed(delay_ms: float, speed: float, index: int) -> void:
-	if index < 0 or index >= EXAMPLE_CHARTS.size():
-		return
-	var loader := ChartLoader.new()
-	loader.set_sky_range(SKY_MIN_X, SKY_MAX_X)
-	var loaded := loader.load_file(EXAMPLE_CHARTS[index])
-	if loaded.is_empty():
-		ui.set_hint("示例谱面加载失败：%s" % loader.last_error)
-		return
-	audio_delay_ms = clampf(delay_ms, -5000.0, 5000.0)
-	speed_multiplier = maxf(0.05, speed)
-	chart_info = loaded
-	_pending_chart = loaded
 	_start_run()
 
 
