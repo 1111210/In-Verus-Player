@@ -76,6 +76,7 @@ skeleton = NodePath("../Track2")
 transform = Transform3D(0.8660254, 0.5, 0, -0.5, 0.8660254, 0, 0, 0, 1, -2.85, 0.377, -20)
 visible = false
 material_override = ExtResource("4_highlight")
+transparency = 0.8
 mesh = SubResource("PlaneMesh_12ds4")
 
 [node name="Track1" type="MeshInstance3D" parent="Tracks" unique_id=2006215828]
@@ -87,6 +88,7 @@ skeleton = NodePath("../Track2")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.6, 0.002, -20)
 visible = false
 material_override = ExtResource("4_highlight")
+transparency = 0.8
 mesh = SubResource("PlaneMesh_me05n")
 
 [node name="Track2" type="MeshInstance3D" parent="Tracks" unique_id=295277927]
@@ -97,6 +99,7 @@ mesh = SubResource("PlaneMesh_me05n")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.525, 0.002, -20)
 visible = false
 material_override = ExtResource("4_highlight")
+transparency = 0.8
 mesh = SubResource("PlaneMesh_me05n")
 
 [node name="Track3" type="MeshInstance3D" parent="Tracks" unique_id=278811428]
@@ -108,6 +111,7 @@ skeleton = NodePath("../Track2")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.525, 0.002, -20)
 visible = false
 material_override = ExtResource("4_highlight")
+transparency = 0.8
 mesh = SubResource("PlaneMesh_me05n")
 
 [node name="Track4" type="MeshInstance3D" parent="Tracks" unique_id=932104560]
@@ -119,6 +123,7 @@ skeleton = NodePath("../Track2")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.6, 0.002, -20)
 visible = false
 material_override = ExtResource("4_highlight")
+transparency = 0.8
 mesh = SubResource("PlaneMesh_me05n")
 
 [node name="Track5" type="MeshInstance3D" parent="Tracks" unique_id=129890739]
@@ -130,6 +135,7 @@ skeleton = NodePath("../Track2")
 transform = Transform3D(0.8660254, -0.5, 0, 0.5, 0.8660254, 0, 0, 0, 1, 2.85, 0.377, -20)
 visible = false
 material_override = ExtResource("4_highlight")
+transparency = 0.8
 mesh = SubResource("PlaneMesh_y0gf2")
 
 [node name="MusicPlayer" type="AudioStreamPlayer" parent="." unique_id=322573144]
