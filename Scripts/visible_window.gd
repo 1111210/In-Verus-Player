@@ -3,32 +3,32 @@ extends RefCounted
 
 ## 预先算出物件的**活跃窗口** [起, 止]：物件的"显示"与"判定"都只可能落在里面。
 ## 窗口之外对象直接 set_process(false) —— 正式游戏里它完全不参与逐帧循环：
-## 不用算位置、不用算可见性，判定（连同延后收尾）也已经在窗口内跑完了。
+## 不用算位置、不用算可见性，判定也已经在窗口内跑完了。
 ##
-## 持续型物件（长按 / 空域 / 禁区）的做法：
-##   1. 取一组**采样时刻**：物件两端（起始 / 结束）**加上持续时间内速度组的每一次
-##      速度变化点** —— 相邻采样点之间流速恒定，所以折点只可能落在这组时刻上；
-##   2. 把每个采样点当成一个"单键"那样，精确解出它自己的可见区间
-##      （即 z(now, s) 落在 [NOTE_SPAWN_Z, 近端阈值] 内的那些 now）；
-##   3. 取这些区间的**并集**，再并入"判定本身要跑的那一段"，最后留一点余量。
+## 持续型物件的做法：
+##  1. 取一组**采样时刻**：物件两端**加上持续时间内速度组的每一次
+##  速度变化点** —— 相邻采样点之间流速恒定，所以折点只可能落在这组时刻上；
+##  2. 把每个采样点当成一个"单键"那样，精确解出它自己的可见区间
+##
+##  3. 取这些区间的**并集**，再并入"判定本身要跑的那一段"，最后留一点余量。
 ## z(now, t) = NOTE_SPAWN_Z · ∫_now^t v / span_ms，对 now 是分段 affine 的
-## （折点 = 速度组段起点），所以每个采样点的可见区间是精确解出来的，不是逐帧采样估计。
+## 所以每个采样点的可见区间是精确解出来的，不是逐帧采样估计。
 ##
-## 返回并集的**外包围**（起 = 最早可见时刻，止 = 最晚可见时刻）—— 对象只有一个
+## 返回并集的**外包围**—— 对象只有一个
 ## set_process 开关，中间的空隙照样会处理，代价只是空隙里多跑几帧。
-## 运行时的可见性判定仍然精确（见 GameMain.z_range_of_samples 与 arc_note / hold_note），
+## 运行时的可见性判定仍然精确，
 ## 活跃窗口只负责"什么时候需要参与游戏循环"。
 
-# 空区间哨兵（x > y）
+# 空区间哨兵
 const EMPTY := Vector2(1.0, 0.0)
 # 判定本身需要的余量：单键 ±0.3s、滑键窗口翻倍、长按收尾 0.2s，取 0.7s 覆盖
 const JUDGE_PAD := 0.7
 # 唤醒/收尾的额外余量。除了错开一帧，还要覆盖"可见的那一小段正好落在两个采样点之间"
-# （此时两个采样点都在画面外、而中间那段飘带扫过画面）—— 0.5s 足够宽松。
+# —— 0.5s 足够宽松。
 const PAD := 0.5
 
 
-## head_sec/tail_sec：物件两端的判定时刻（单键/滑键两端相同）。
+## head_sec/tail_sec：物件两端的判定时刻。
 ## 返回 Vector2(active_from, active_to)。
 static func compute(game, group, head_sec: float, tail_sec: float, plane_y: float) -> Vector2:
 	var span: float = maxf(1.0, float(game.scroll_span_ms))
@@ -61,7 +61,7 @@ static func compute(game, group, head_sec: float, tail_sec: float, plane_y: floa
 		for cut in group.segment_starts_between(lo_time, hi_time):
 			samples.append(cut)
 
-	# 每个采样点各自的可见区间，取并集（内层再并入判定要跑的那一段）
+	# 每个采样点各自的可见区间，取并集
 	var visible_from: float = INF
 	var visible_to: float = -INF
 	for s in samples:
@@ -83,7 +83,7 @@ static func compute(game, group, head_sec: float, tail_sec: float, plane_y: floa
 
 
 ## 单个采样时刻 s 的可见区间：now 落在哪些小段里时 z(now, s) 落在 [spawn, near] 内。
-## 小段内 z 对 now 是 affine 的，所以逐段解两个线性不等式即可（精确，无采样误差）。
+## 小段内 z 对 now 是 affine 的，所以逐段解两个线性不等式即可。
 static func _point_window(span: float, spawn_z: float, near_z: float, group,
 		s: float, cuts: PackedFloat64Array) -> Vector2:
 	var lo := INF
@@ -104,14 +104,14 @@ static func _point_window(span: float, spawn_z: float, near_z: float, group,
 
 
 ## 以 now 为参考时刻、判定时刻 t 的物件位置 z。
-## 用速度组的积分（cumulative）算，跨流速段也是精确值；
+## 用速度组的积分算，跨流速段也是精确值；
 ## 对 now 来说每个小段里 cumulative(now) 是 affine 的，所以 z 也是 affine 的。
 static func _z(span: float, spawn_z: float, group, now: float, t: float) -> float:
 	var integral: float = (t - now) if group == null else float(group.distance(now, t))
 	return spawn_z * integral * 1000.0 / span
 
 
-## [u, v] 内 z < thr 的时刻区间（z 在段内 affine）；空区间返回 EMPTY
+## [u, v] 内 z < thr 的时刻区间；空区间返回 EMPTY
 static func _below(u: float, v: float, z_u: float, z_v: float, thr: float) -> Vector2:
 	if z_u < thr and z_v < thr:
 		return Vector2(u, v)
@@ -143,7 +143,7 @@ static func _intersect(a: Vector2, b: Vector2) -> Vector2:
 	return Vector2(lo, hi) if lo <= hi else EMPTY
 
 
-## [u, v] 扣掉 cut（一个区间），返回剩下的区间列表（0~2 段）
+## [u, v] 扣掉 cut，返回剩下的区间列表
 static func _subtract(pieces: Array, cut: Vector2) -> Array:
 	if cut.x > cut.y:
 		return pieces

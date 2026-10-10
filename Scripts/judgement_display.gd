@@ -1,9 +1,9 @@
 # judgement_display.gd
 extends Label3D
 
-# 动画持续时间（秒）
+# 动画持续时间
 const ANIM_DURATION = 0.7
-# 上浮的高度（游戏单位）
+# 上浮的高度
 const FLOAT_HEIGHT = 0.5
 
 # 这个函数将由外部调用，用来启动整个效果

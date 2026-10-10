@@ -2,16 +2,16 @@
 class_name SlideNote
 extends Node3D
 
-## 滑键：判定与单键同一套时间分档（窗口 ×2、没有"滑太早"惩罚、任意幅度有效、
-## 一次滑动可命中多个同向滑键、吸附到最优档位）。规则见 Scripts/judges/slide_judge.gd。
+## 滑键：判定与单键同一套时间分档
+## 规则见 Scripts/judges/slide_judge.gd。
 ## **反向滑动不成立**：滑动方向必须与谱面 direction 一致。
 ##
-## 外观：场景里备了两个楔形，只显示需要的那一个（与单键的多个分片同理）——
-##   * 楔形「薄端 → 厚端」的方向就是滑动方向，所以不需要用负缩放去镜像
-##     （负缩放会翻转面朝向，这次一并去掉）；
-##   * 左滑（direction < 0）= 半透明黄，右滑（direction > 0）= 半透明绿。
+## 外观：场景里备了两个楔形，只显示需要的那一个——
+##  * 楔形「薄端 → 厚端」的方向就是滑动方向，所以不需要用负缩放去镜像
+##
+##  * 左滑= 半透明黄，右滑= 半透明绿。
 
-## 左滑 / 右滑的配色（半透明）
+## 左滑 / 右滑的配色
 const COLOR_LEFT := Color(1.0, 0.86, 0.25, 0.55)
 const COLOR_RIGHT := Color(0.35, 1.0, 0.45, 0.55)
 
@@ -24,12 +24,12 @@ var direction: int = 1            # -1 = 左滑，+1 = 右滑：决定显示哪�
 var speed_group: SpeedGroup = null
 
 var judge: SlideJudge = null
-# 隔帧计算的相位（远处物件不必每帧都重算位置/可见性，见 GameMain.view_due）
+# 隔帧计算的相位
 var _view_phase: int = 0
-# 预计算的活跃窗口 [起, 止]：窗口之外本物件完全不参与逐帧循环（见 VisibleWindow）
+# 预计算的活跃窗口 [起, 止]：窗口之外本物件完全不参与逐帧循环
 var _active_window: Vector2 = Vector2(-INF, INF)
 
-# 滑键的横向区域（世界 x）：中心 ± 宽度/2
+# 滑键的横向区域：中心 ± 宽度/2
 var region_left: float = 0.0
 var region_right: float = 0.0
 
@@ -46,10 +46,10 @@ func _ready():
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = COLOR_LEFT if is_left else COLOR_RIGHT
 	mat.transparency = StandardMaterial3D.TRANSPARENCY_ALPHA
-	# 滑键是最上层物件（与编辑器图层一致）
+	# 滑键是最上层物件
 	mat.render_priority = game.layer_priority(game.LAYER_SLIDE)
 	mesh.material_override = mat
-	# 区域由摆放时的 x 与 scale.x（= 宽度，方向不再参与缩放）决定
+	# 区域由摆放时的 x 与 scale.x决定
 	var half_width: float = absf(scale.x) * 0.5
 	region_left = position.x - half_width
 	region_right = position.x + half_width
@@ -61,7 +61,7 @@ func _ready():
 func on_swipe(from_x: float, to_x: float, now: float) -> void:
 	if judge == null or judge.finalized:
 		return
-	# 反向滑动不判定（也不消耗滑键）
+	# 反向滑动不判定
 	if not SlideJudge.direction_matches(to_x - from_x, direction):
 		return
 	var low: float = minf(from_x, to_x)
@@ -81,8 +81,8 @@ func _process(_delta):
 		set_process(false)
 		return
 
-	# 位置：与单键、空域同一套速度组映射（判定时刻一定落在判定线上）；
-	# 可见时每帧算，远在轨道之外时隔帧算（判定仍然每帧跑）
+	# 位置：与单键、空域同一套速度组映射；
+	# 可见时每帧算，远在轨道之外时隔帧算
 	if game.view_due(visible, _view_phase):
 		position.z = game.z_for_time(target_time, speed_group)
 		visible = game.in_view(position.z, position.z, game.SKY_PLANE_Y)
@@ -105,7 +105,7 @@ func region_intersects(low: float, high: float) -> bool:
 	return high >= region_left and low <= region_right
 
 
-## 本物件贡献的判定数量（滑键：1 个）
+## 本物件贡献的判定数量
 func judgement_point_count() -> int:
 	return 1
 

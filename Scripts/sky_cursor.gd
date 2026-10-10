@@ -2,7 +2,7 @@
 extends Node3D
 
 # 光标的移动范围：由 GameMain 在 _ready 里按 SKY_MIN_X / SKY_MAX_X 赋值
-# （这里只是兜底默认值，谱面坐标换算用的是同一份范围）
+#
 var min_x: float = -3.5
 var max_x: float = 3.5
 
@@ -10,7 +10,7 @@ var max_x: float = 3.5
 var viewport_width: float
 
 func _ready():
-	# 获取屏幕（视口）的宽度
+	# 获取屏幕的宽度
 	viewport_width = get_viewport().get_visible_rect().size.x
 	# 注意：这里**不**捕获鼠标 —— 开始界面需要鼠标自由；
 	# 进入游戏时由 GameMain 切换成 MOUSE_MODE_CAPTURED。
@@ -25,7 +25,7 @@ func _input(event):
 		# 使用clamp函数将x坐标限制在min_x和max_x之间
 		position.x = clamp(new_x, min_x, max_x)
 
-# 提供一个接口，让外部可以查询光标当前在总范围内的百分比（0.0到1.0）
+# 提供一个接口，让外部可以查询光标当前在总范围内的百分比
 func get_cursor_position_percent() -> float:
 	# 使用inverse_lerp安全地计算百分比
 	return inverse_lerp(min_x, max_x, position.x)

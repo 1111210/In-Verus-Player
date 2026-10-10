@@ -3,12 +3,12 @@ extends RefCounted
 
 ## 一个布尔状态的时间线：记录 [时刻, 是否处于"保持"状态] 的跳变点。
 ## 两种用法共用同一套查询：
-##   * 地面长按：状态 = 该轨按键是否按下；
-##   * 空域：状态 = 鼠标是否停在空域左右边界之内。
+##  * 地面长按：状态 = 该轨按键是否按下；
+##  * 空域：状态 = 鼠标是否停在空域左右边界之内。
 ##
 ## 判定需要"某个区间内是否进入过 / 是否离开过 / 区间结束时是什么状态"，
-## 用跳变点查询比每帧采样更精确，也不受帧率影响（键盘事件本身就是跳变；
-## 鼠标区域状态由调用方每帧采样一次后写入）。
+## 用跳变点查询比每帧采样更精确，也不受帧率影响
+##
 ##
 ## 只保留最近 HISTORY_SECONDS 秒，避免长时间游玩后无限增长。
 
@@ -18,12 +18,12 @@ var _times: PackedFloat64Array = PackedFloat64Array()
 var _downs: PackedByteArray = PackedByteArray()
 
 
-## 记录一次跳变（同一状态重复调用会被忽略）
+## 记录一次跳变
 func record(time: float, down: bool) -> void:
 	var count := _times.size()
 	var flag: int = 1 if down else 0
 	if count > 0 and time < _times[count - 1] - 1e-9:
-		return                                     # 时间倒流（理论上不会）：丢弃
+		return                                     # 时间倒流：丢弃
 	if count > 0 and _downs[count - 1] == flag:
 		return                                     # 状态没变
 	_times.append(time)
@@ -45,7 +45,7 @@ func clear() -> void:
 	_downs.clear()
 
 
-## t 时刻是否处于"保持"状态（第一条记录之前视为未保持）
+## t 时刻是否处于"保持"状态
 func state_at(t: float) -> bool:
 	var best := -1
 	for i in _times.size():
@@ -58,12 +58,12 @@ func state_at(t: float) -> bool:
 	return _downs[best] == 1
 
 
-## (t0, t1] 内是否有进入（按下 / 进入区域）跳变
+## (t0, t1] 内是否有进入跳变
 func pressed_between(t0: float, t1: float) -> bool:
 	return _has_transition(t0, t1, 1)
 
 
-## (t0, t1] 内是否有离开（松开 / 离开区域）跳变
+## (t0, t1] 内是否有离开跳变
 func released_between(t0: float, t1: float) -> bool:
 	return _has_transition(t0, t1, 0)
 
@@ -102,7 +102,7 @@ func first_press_between(t0: float, t1: float) -> float:
 	return -1.0
 
 
-## [t0, t1] 内处于"保持"状态的总时长：按跳变点精确积分（跳变点之间状态恒定）。
+## [t0, t1] 内处于"保持"状态的总时长：按跳变点精确积分。
 ## 空域/禁区的区间判定用它算"这个区间里到底保持了多少"。
 func held_duration(t0: float, t1: float) -> float:
 	if t1 <= t0:

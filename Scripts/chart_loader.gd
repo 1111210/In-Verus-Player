@@ -5,31 +5,31 @@ extends RefCounted
 ##
 ## 两边的差异与换算：
 ##  * 编辑器以「拍」为时间轴，并带一个音频偏移 ``timing.offset_ms``；
-##    播放器的物件数据以「秒」为时间轴 —— 这里用 BPM 表把拍换算成秒再加上偏移。
-##  * 速度组的段点同样按拍记录，倍率语义两边一致（v 相对默认速度），所以只换算时间。
+##  播放器的物件数据以「秒」为时间轴 —— 这里用 BPM 表把拍换算成秒再加上偏移。
+##  * 速度组的段点同样按拍记录，倍率语义两边一致，所以只换算时间。
 ##  * 编辑器的鼠标横坐标是 0..1 归一化，参照「合法区域」；
-##    播放器这边把合法区对齐到**鼠标可达范围**（默认 ±3.5，与 SkyCursor 的
-##    min_x/max_x 一致，由 GameMain 传入），按这个区间线性映射。
+##  播放器这边把合法区对齐到**鼠标可达范围**
+## 按这个区间线性映射。
 ##  * 空域/禁区的边界是「起点→终点 + 缓动」，播放器的飘带用折线关键点，
-##    所以按固定点数采样，保留缓入/缓出的形状。
+##  所以按固定点数采样，保留缓入/缓出的形状。
 
 const EASE_LINEAR := "linear"
 const EASE_IN := "ease_in"
 const EASE_OUT := "ease_out"
 
-# 编辑器合法区（0..1）对应的播放器世界坐标范围 = 鼠标可达范围。
+# 编辑器合法区对应的播放器世界坐标范围 = 鼠标可达范围。
 # GameMain 会用 SkyCursor 的实际 min_x/max_x 覆盖这两个值，保证两边永远一致。
 var sky_left: float = -3.5
 var sky_right: float = 3.5
-# 空域/禁区边界的采样点数（含两端）
+# 空域/禁区边界的采样点数
 const REGION_SAMPLES := 9
-# 滑键区域的最小宽度（归一化单位）：编辑器里 x_start == x_end 时也要有个可扫过的范围
+# 滑键区域的最小宽度：编辑器里 x_start == x_end 时也要有个可扫过的范围
 const SLIDE_MIN_WIDTH := 0.15
 
 var last_error: String = ""
 
 
-## 指定鼠标可达范围（GameMain 传入 SkyCursor 的实际 min_x/max_x）
+## 指定鼠标可达范围
 func set_sky_range(left_x: float, right_x: float) -> void:
 	sky_left = minf(left_x, right_x)
 	sky_right = maxf(left_x, right_x)
@@ -55,8 +55,8 @@ func load_file(path: String) -> Dictionary:
 ## 把编辑器字典转成播放器格式
 func parse(data: Dictionary, base_dir: String = "") -> Dictionary:
 	last_error = ""
-	# 编辑器导出的物件分两个数组：lanes（6K）与 mouse（空域/禁区/滑键）；
-	# 兼容旧写法 notes（把两者混在一个数组里）。
+	# 编辑器导出的物件分两个数组：lanes与 mouse；
+	# 兼容旧写法 notes。
 	var notes: Array = []
 	for key in ["lanes", "mouse", "notes"]:
 		var part: Variant = data.get(key, [])
@@ -116,7 +116,7 @@ func parse(data: Dictionary, base_dir: String = "") -> Dictionary:
 	if skipped > 0:
 		last_error = "有 %d 个物件无法识别，已跳过" % skipped
 
-	# 排序：按判定时刻（长按按头部）升序，方便阅读与后续按序生成
+	# 排序：按判定时刻升序，方便阅读与后续按序生成
 	for key in ["taps", "holds", "regions", "forbiddens", "slides"]:
 		var list: Array = out[key]
 		list.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
@@ -204,8 +204,8 @@ func _slide(raw: Dictionary, converter, group: int) -> Array:
 	]
 
 
-## 编辑器归一化横坐标（0..1，参照合法区域）-> 播放器世界 x。
-## **不做**范围限制：编辑器允许把装饰性物件摆到合法区之外（鼠标够不到），
+## 编辑器归一化横坐标-> 播放器世界 x。
+## **不做**范围限制：编辑器允许把装饰性物件摆到合法区之外，
 ## 那是预期行为 —— 播放器要照样画出来，截断会让宽飘带/宽滑键看起来缺一块。
 func sky_x(norm_x: float) -> float:
 	return sky_left + norm_x * (sky_right - sky_left)
@@ -251,10 +251,10 @@ func _last_time(chart: Dictionary) -> float:
 	return last
 
 
-## 拍 <-> 秒 换算（编辑器拍 + offset_ms -> 播放器秒）
+## 拍 <-> 秒 换算
 class _TimeConverter extends RefCounted:
 	var _starts: PackedFloat64Array = PackedFloat64Array()
-	var _beats: PackedFloat64Array = PackedFloat64Array()   # 每段起点累计秒（不含 offset）
+	var _beats: PackedFloat64Array = PackedFloat64Array()   # 每段起点累计秒
 	var _bpms: PackedFloat64Array = PackedFloat64Array()
 	var _start_beats: PackedFloat64Array = PackedFloat64Array()
 	var _bars: PackedInt32Array = PackedInt32Array()
@@ -295,7 +295,7 @@ class _TimeConverter extends RefCounted:
 				break
 		return _beats[index] + (beat - _start_beats[index]) * 60.0 / _bpms[index] + offset_sec
 
-	## 播放器的 timing 表（以秒为段起点）
+	## 播放器的 timing 表
 	func timing_rows() -> Array:
 		var out: Array = []
 		for i in _start_beats.size():

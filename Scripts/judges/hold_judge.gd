@@ -2,29 +2,29 @@ class_name HoldJudge
 extends RefCounted
 
 ## 地面长按的判定器：把一段时间切成**每半拍一个判定区间**，逐区间判定。
-## 状态源 = 该轨按键是否按下（由主程序维护的 StateTimeline 提供）。
-## 空域 / 禁区不用本类 —— 规则不同（没有开头点击、没有 Near、不做延后，见 arc_judge.gd）。
+## 状态源 = 该轨按键是否按下。
+## 空域 / 禁区不用本类 —— 规则不同。
 ##
-## 开头点击（由主程序把"这次按下"派发过来，见 on_press）：
-##   |误差| ≤ 25ms -> Exact+，≤ 50ms -> Exact，≤ 125ms -> Near，≤ 300ms -> Break；
-##   窗口内一次按下都没有 -> Break（±300ms 走完时，或这一段结束时）。
-##   * 按得太早（误差为负）：**第一个判定区间提前到按下时刻开始**；
-##   * 按得太晚：第一个判定区间不延迟开始（仍按拍网格）。
+## 开头点击：
+##  |误差| ≤ 25ms -> Exact+，≤ 50ms -> Exact，≤ 125ms -> Near，≤ 300ms -> Break；
+##  窗口内一次按下都没有 -> Break。
+##  * 按得太早：**第一个判定区间提前到按下时刻开始**；
+##  * 按得太晚：第一个判定区间不延迟开始。
 ##
-## 区间判定（状态 = 按下）：
-## 1. 区间内没有离开，且区间内处于保持状态            -> Exact+
-## 2. 区间内出现离开，但区间**结束时**处于保持状态      -> Near
-## 3. 区间内出现离开且结束时未保持，或区间内完全没进入   -> 该区间**延后判定**
-##    （延后不影响后续区间的开始/结束时刻；松手时长只算最近一次离开）
+## 区间判定：
+## 1. 区间内没有离开，且区间内处于保持状态 -> Exact+
+## 2. 区间内出现离开，但区间**结束时**处于保持状态 -> Near
+## 3. 区间内出现离开且结束时未保持，或区间内完全没进入 -> 该区间**延后判定**
+##
 ## 4. 延后区间的收尾：
-##    * 离开时长 < RELEASE_GRACE 时重新进入 -> **第一个**延后区间 Near，其余 Break；
-##    * 离开时长达到 RELEASE_GRACE         -> 所有延后区间 Break；
-##    * 这一段结束时立即收尾，按**当前**离开时长给判定（同上两条）。
+##  * 离开时长 < RELEASE_GRACE 时重新进入 -> **第一个**延后区间 Near，其余 Break；
+##  * 离开时长达到 RELEASE_GRACE -> 所有延后区间 Break；
+##  * 这一段结束时立即收尾，按**当前**离开时长给判定。
 ##
 ## verdict 取值："Exact+" / "Exact" / "Near" / "Break"；"" 表示还没判。
 
-const RELEASE_GRACE := 0.2      # 离开（松手）时长上限（秒）
-# 开头点击判定窗（与单键完全一致）
+const RELEASE_GRACE := 0.2      # 离开时长上限
+# 开头点击判定窗
 const HEAD_EXACT_PLUS := 0.025
 const HEAD_EXACT := 0.050
 const HEAD_NEAR := 0.125
@@ -39,7 +39,7 @@ var head_judged: bool = false
 var head_shifted: bool = false   # 第一个区间是否因为"按太早"提前开始
 
 var _next: int = 0               # 下一个待判定的区间下标
-var _deferred: Array = []        # 已延后、等待收尾的区间下标（按时间升序）
+var _deferred: Array = []        # 已延后、等待收尾的区间下标
 var _release_anchor: float = -1.0
 var _history: StateTimeline = null
 
@@ -63,7 +63,7 @@ func is_finished() -> bool:
 	return head_judged and judged_count >= intervals.size()
 
 
-## 主程序派发一次"开头点击"；返回本帧新产生的判定（下标 -1 = 开头点击）
+## 主程序派发一次"开头点击"；返回本帧新产生的判定
 func on_press(press_time: float) -> Array:
 	var out: Array = []
 	if head_judged:
@@ -91,7 +91,7 @@ func on_press(press_time: float) -> Array:
 func step(now: float, history: StateTimeline) -> Array:
 	_history = history
 	var out: Array = []
-	# 开头点击：窗口走完还没有按下 -> Break（命中由 on_press 负责）
+	# 开头点击：窗口走完还没有按下 -> Break
 	if not head_judged and now > head_time + HEAD_WINDOW:
 		_set_head("Break", out)
 	# 区间按拍网格推进：即使有区间被延后，也不能挡住后面的区间
@@ -102,16 +102,16 @@ func step(now: float, history: StateTimeline) -> Array:
 	return out
 
 
-## 这一段结束（到达末尾）时调用：收尾所有区间与延后判定
+## 这一段结束时调用：收尾所有区间与延后判定
 func finish(now: float, history: StateTimeline) -> Array:
 	_history = history
 	var out: Array = []
 	# 这一段结束了：开头点击必须有个说法 —— 即便 ±300ms 窗口还没走完
-	# （持续时间不足 300ms 的长按 + 玩家始终没按）也要判掉，
+	# 也要判掉，
 	# 否则这一个判定点会凭空消失，实际判定数量就和"总判定点"对不上。
 	#
 	# 这里**一律 Break**、不再回头看历史：能命中早在窗口内、长按结束前就被
-	# step() 判掉了（step 每帧都会查同一个窗口），走到这里就说明玩家没在
+	# step() 判掉了，走到这里就说明玩家没在
 	# "窗口内且长按结束前"按下 —— 也不该把别人的按键或已经用过的一次按下再算一遍。
 	if not head_judged:
 		_set_head("Break", out)

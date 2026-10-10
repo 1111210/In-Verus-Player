@@ -1,7 +1,7 @@
 class_name GameUI
 extends CanvasLayer
 
-## 开始界面 / 结算界面。全部用代码搭建（场景里只挂一个 CanvasLayer 节点），
+## 开始界面 / 结算界面。全部用代码搭建，
 ## 逻辑通过信号交给 GameMain，UI 自己不知道谱面怎么打。
 
 signal chart_selected(path: String)
@@ -11,9 +11,9 @@ signal retry_pressed()
 signal menu_pressed()
 
 const PANEL_WIDTH := 560.0
-# 编辑器里自带的两个示例谱面（路径由 GameMain 解析）
+# 编辑器里自带的两个示例谱面
 const EXAMPLE_LABELS := ["demo", "test"]
-# 结算界面里判定数量的显示顺序（与 score_display / counts 的键一致）
+# 结算界面里判定数量的显示顺序
 const COUNT_ORDER := ["Exact+", "Exact", "Near", "Break"]
 
 var _root: Control
@@ -26,9 +26,9 @@ var _start_button: Button
 var _hint_label: Label
 var _result_score: Label
 var _result_meta: Label
-# 结算最下面一行：把分数怎么来的摊开（各档合计 / 一倍得分 / Exact+ 附加分），方便对账
+# 结算最下面一行：把分数怎么来的摊开，方便对账
 var _result_footer: Label
-# 每种判定各一行（"Exact+：12" 之类；自动播放时显示 autoplay）
+# 每种判定各一行
 var _result_rows: Dictionary = {}
 var _file_dialog: FileDialog
 
@@ -66,7 +66,7 @@ func show_result(score: int, counts: Dictionary, note_count: int, autoplay: bool
 	# 分数照常显示；自动播放时每种判定数量都显示 autoplay
 	_result_score.text = "分数  %d" % score
 	# 「物件」是谱面里的物件个数；「判定点」才是各档判定数量的合计，
-	# 也是一倍得分的分母（长按 = 开头 + 每个判定区间，空域/禁区 = 每个判定区间）
+	# 也是一倍得分的分母
 	_result_meta.text = "物件 %d ・ 判定点 %d" % [note_count, judge_points]
 	var counted_total := 0
 	for verdict in COUNT_ORDER:
@@ -81,14 +81,14 @@ func show_result(score: int, counts: Dictionary, note_count: int, autoplay: bool
 	# 对账用的一行：各档合计、一倍得分、Exact+ 附加分
 	var bonus := int(counts.get("Exact+", 0))
 	if autoplay:
-		_result_footer.text = "判定点 %d（全部 autoplay，按 Exact+ 计分）・1 倍分 %.2f ・附加分 +%d" % [
+		_result_footer.text = "判定点 %d ・ 1 倍分 %.2f ・ 附加分 +%d" % [
 			judge_points, one_x, bonus]
 	else:
-		_result_footer.text = "合计 %d ・ 1 倍分 %.2f（1e8 ÷ %d）・ Exact+ 附加分 +%d" % [
-			counted_total, one_x, judge_points, bonus]
+		_result_footer.text = "合计 %d ・ 1 倍分 %.2f ・ Exact+ 附加分 +%d" % [
+			counted_total, one_x, bonus]
 
 
-## 选好谱面后由 GameMain 回填状态（不展示谱面内容，只决定能不能开始）
+## 选好谱面后由 GameMain 回填状态
 func set_chart_info(text: String, ok: bool) -> void:
 	_has_chart = ok
 	_start_button.disabled = not ok
@@ -115,7 +115,7 @@ func set_autoplay(enabled: bool) -> void:
 	_autoplay_check.button_pressed = enabled
 
 
-## 结算界面上显示的文本（自测用）
+## 结算界面上显示的文本
 func result_text() -> String:
 	var parts := PackedStringArray()
 	parts.append(_result_score.text)
@@ -183,7 +183,7 @@ func _build_start_panel() -> void:
 	var box := _make_panel("StartPanel")
 	_start_panel = box.get_parent().get_parent() as PanelContainer
 	box.add_child(_title("AnteFalsus", 40))
-	box.add_child(_title("选择谱面后开始（JSON 与编辑器导出格式相同）", 14))
+	box.add_child(_title("选择谱面后开始", 14))
 
 	var choose := Button.new()
 	choose.text = "选择谱面…"
@@ -207,16 +207,16 @@ func _build_start_panel() -> void:
 	_row(box, "基本流速", _speed_input)
 
 	_autoplay_check = CheckBox.new()
-	_autoplay_check.text = "自动播放（忽略输入 / 全部 Exact+ / 不捕捉鼠标）"
+	_autoplay_check.text = "自动播放"
 	box.add_child(_autoplay_check)
 
 	_start_button = Button.new()
-	_start_button.text = "开始游戏（使用所选谱面）"
+	_start_button.text = "开始游戏"
 	_start_button.disabled = true
 	_start_button.pressed.connect(func(): start_pressed.emit(delay_ms(), speed_multiplier()))
 	box.add_child(_start_button)
 
-	# 示例谱面：读本机 res://Charts/ 里的文件（Charts 不进仓库，缺文件时 GameMain 会给出提示）
+	# 示例谱面：读本机 res://Charts/ 里的文件
 	var examples := HBoxContainer.new()
 	examples.add_theme_constant_override("separation", 12)
 	for index in GameUI.EXAMPLE_LABELS.size():
@@ -228,7 +228,7 @@ func _build_start_panel() -> void:
 	box.add_child(examples)
 
 	_hint_label = Label.new()
-	_hint_label.text = "进入游戏后会有约 3 秒的预备时间；Esc 可切换鼠标锁定。"
+	_hint_label.text = ""
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint_label.add_theme_font_size_override("font_size", 12)
 	box.add_child(_hint_label)
@@ -282,7 +282,7 @@ func _build_file_dialog() -> void:
 	_file_dialog.filters = PackedStringArray(["*.json ; 谱面 JSON"])
 	_file_dialog.title = "选择谱面 JSON"
 	_file_dialog.current_dir = OS.get_user_data_dir()
-	# 用系统（Windows 资源管理器）的文件选择器，而不是游戏内自绘的对话框
+	# 用系统的文件选择器，而不是游戏内自绘的对话框
 	_file_dialog.use_native_dialog = true
 	_file_dialog.file_selected.connect(_on_file_selected)
 	add_child(_file_dialog)

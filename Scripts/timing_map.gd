@@ -5,18 +5,18 @@ extends RefCounted
 ##
 ## * 每条记录形如 [生效时刻(秒), BPM, 每小节拍数]；
 ## * **每逢 BPM 变更一定新开一小节**：变更点本身就是小节线，上一段末尾的
-##   不完整小节按一整节计（所以变更后的第一条小节线是"整小节"之后）；
-## * 每小节拍数填 0 表示该段**关闭小节线**（段内不再产生额外小节线，
-##   但段的起点仍然是一条小节线）。
+##  不完整小节按一整节计；
+## * 每小节拍数填 0 表示该段**关闭小节线**
 ##
-## 播放器的时间轴是秒，所以这里直接以秒为基准（编辑器按拍存储，两者等价）。
+##
+## 播放器的时间轴是秒，所以这里直接以秒为基准。
 
 const INF := 1e30
 
 # [[start_sec, bpm, beats_per_bar], ...]，按 start_sec 升序，第一段从 0 秒开始
 var segments: Array = []
 
-# 每段起点对应的**累计拍数**（派生缓存，用于拍<->秒换算）
+# 每段起点对应的**累计拍数**
 var _start_beats: PackedFloat64Array = PackedFloat64Array()
 
 
@@ -44,7 +44,7 @@ func set_segments(raw: Array) -> void:
 			unique[-1] = seg
 		else:
 			unique.append(seg)
-	# 第一段挪到第 0 秒（与编辑器 _to_zero 一致）
+	# 第一段挪到第 0 秒
 	unique[0] = [0.0, float(unique[0][1]), int(unique[0][2])]
 	segments = unique
 	_rebuild_caches()
@@ -88,7 +88,7 @@ func seconds_per_beat(t: float) -> float:
 	return 60.0 / bpm_at(t)
 
 
-## 拍号 -> 歌曲秒（分段线性；BPM 变更处斜率变化）
+## 拍号 -> 歌曲秒
 func beat_to_seconds(beat: float) -> float:
 	beat = float(beat)
 	var index := 0
@@ -100,14 +100,14 @@ func beat_to_seconds(beat: float) -> float:
 	return float(segments[index][0]) + (beat - _start_beats[index]) * 60.0 / float(segments[index][1])
 
 
-## 歌曲秒 -> 拍号（beat_to_seconds 的逆运算）
+## 歌曲秒 -> 拍号
 func seconds_to_beat(t: float) -> float:
 	t = float(t)
 	var index := segment_index_at(t)
 	return _start_beats[index] + (t - float(segments[index][0])) * float(segments[index][1]) / 60.0
 
 
-## [from_sec, to_sec] 内的小节线时刻（秒），按升序、已去重。
+## [from_sec, to_sec] 内的小节线时刻，按升序、已去重。
 func bar_lines_between(from_sec: float, to_sec: float) -> PackedFloat64Array:
 	var out := PackedFloat64Array()
 	if to_sec < from_sec:
