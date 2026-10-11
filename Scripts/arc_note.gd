@@ -138,7 +138,11 @@ func on_mouse_segment(seg: Dictionary) -> void:
 	for span in MouseTrack.inside_spans(t0, float(seg["x0"]), t1, float(seg["x1"]),
 			b0.x, b0.y, b1.x, b1.y):
 		_state.record(float(span[0]), judge.held_state(true))
-		_state.record(float(span[1]), judge.held_state(false))
+		# 只有"确实在帧内离开区域"才记离开：贴着帧末结束的区段说明这一帧结束时仍在区域内，
+		# 后续状态由下一帧的帧首记录接手 —— 否则每个帧边界都会多写一对无意义的跳变，
+		# 卡顿跳帧时时间线会停在"离开"上，把整段区间误判成没保持。
+		if float(span[1]) < t1 - 1e-9:
+			_state.record(float(span[1]), judge.held_state(false))
 
 
 func is_judged() -> bool:

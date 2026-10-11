@@ -506,26 +506,34 @@ func _process(delta):
 	_anchor_clock()
 	# 谱面跑完就进结算
 	if song_position_sec > _last_note_time + 1.5:
+		# 还有没判完的物件（卡顿把时钟直接拉过了谱面结尾）时先让它们照常跑一帧
+		# 把判定收尾掉，下一帧再结算；否则这些判定点会凭空丢失、物件也会留在场上。
+		if _has_unjudged_objects():
+			_pump_input()
+			return
 		_finish_run()
 		return
-	# 预计算的活跃窗口：到点的物件才唤醒
+	_pump_input()
+
+
+## 每帧的输入侧工作：唤醒到点的物件 -> 维护按键时间线 -> 派发按键 / 鼠标 / 滑动
+func _pump_input() -> void:
 	_run_activation_queue()
-	
-	# --- 物件生成逻辑 ---
-	# 物件在 _build_notes() 里一次建好，之后每帧按"是否落在可见范围"决定显示
-	#
-	#
 	for history in track_keys:
 		history.prune(song_position_sec)
-
-	# 空域/禁区判定由 ArcNote 自己按"每半拍一个区间"的规则处理
-	# 这里不做连续加分。
-	# --- 输入派发：先更新鼠标线段，再把按键 / 鼠标信息交给受影响物件 ---
 	_update_mouse_segment()
 	_dispatch_presses()
 	_deliver_mouse_segment()
-	# --- 滑键判定：本帧光标的横向移动就是一次"滑动" ---
 	_dispatch_swipe()
+
+
+## 场上还有没有"没判完、也没登记销毁"的物件
+func _has_unjudged_objects() -> bool:
+	for i in get_child_count():
+		var node := get_child(i)
+		if node.has_method("is_judged") and not node.is_judged():
+			return true
+	return false
 
 
 
