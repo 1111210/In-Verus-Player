@@ -12,9 +12,9 @@ const SCORE_DIGITS := 9
 # 每帧向目标分数逼近的比例；差值小于 SNAP_EPSILON 时直接吸附
 const SMOOTH_FACTOR := 0.1
 const SNAP_EPSILON := 10000.0
-# 左下角留白
+# 左上角留白
 const MARGIN_LEFT := 64.0
-const MARGIN_BOTTOM := 32.0
+const MARGIN_TOP := 32.0
 
 ## 目标分数；GameMain 只写这个值
 var scores: int = 0
@@ -66,7 +66,7 @@ func set_chart_info(metadata: Dictionary) -> void:
 		difficulty_level,
 	])).strip_edges()
 	_author_label.text = "by %s" % (author if not author.is_empty() else "未知谱师")
-	_pin_bottom_left()
+	_pin_top_left()
 
 
 func show_hud() -> void:
@@ -100,7 +100,7 @@ func _build() -> void:
 	_column.add_child(_title_label)
 	_column.add_child(_difficulty_label)
 	_column.add_child(_author_label)
-	_pin_bottom_left()
+	_pin_top_left()
 
 
 func _make_label(font_size: int) -> Label:
@@ -113,14 +113,14 @@ func _make_label(font_size: int) -> Label:
 	return label
 
 
-## 内容增高时向上生长，保证左下角始终贴住屏幕
-func _pin_bottom_left() -> void:
-	_column.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE)
+## 内容增高时向下生长，保证左上角始终贴住屏幕
+func _pin_top_left() -> void:
+	_column.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE)
 	_column.offset_left += MARGIN_LEFT
 	_column.offset_right += MARGIN_LEFT
-	_column.offset_top -= MARGIN_BOTTOM
-	_column.offset_bottom -= MARGIN_BOTTOM
-	_column.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_column.offset_top += MARGIN_TOP
+	_column.offset_bottom += MARGIN_TOP
+	_column.grow_vertical = Control.GROW_DIRECTION_END
 
 
 func _format_score(value: int) -> String:
