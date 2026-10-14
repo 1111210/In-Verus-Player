@@ -179,7 +179,7 @@ func _row(box: VBoxContainer, text: String, control: Control) -> void:
 func _build_start_panel() -> void:
 	var box := _make_panel("StartPanel")
 	_start_panel = box.get_parent().get_parent() as PanelContainer
-	box.add_child(_title("AnteFalsus", 40))
+	box.add_child(_title("In Verus Player", 40))
 	box.add_child(_title("选择谱面后开始", 14))
 
 	var choose := Button.new()

@@ -14,7 +14,7 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 
 [application]
 
-config/name="Rhythm"
+config/name="In Verus Player"
 run/main_scene="uid://dh606i2o7tyx3"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
@@ -26,7 +26,7 @@ window/size/viewport_height=1080
 
 [dotnet]
 
-project/assembly_name="Rhythm"
+project/assembly_name="InVerusPlayer"
 
 [editor]
 
