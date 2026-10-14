@@ -12,13 +12,13 @@
 
 ### 游玩
 
-1. 前往 [**Releases**](https://github.com/ZeroAd-06/AnteFalsus/releases) 页面。
+1. 前往 [**Releases**](https://github.com/1111210/In-Verus-Player/releases) 页面。
 2. 下载适用于你的操作系统的最新版本。
 3. 解压文件并运行可执行程序。
 
 ### 从源码构建
 
-1. 克隆仓库：`git clone https://github.com/ZeroAd-06/AnteFalsus.git`
+1. 克隆仓库：`git clone https://github.com/1111210/In-Verus-Player.git`
 2. 下载 [Godot Engine 4.7](https://godotengine.org/download/)。
 3. 打开 Godot 项目管理器，点击"导入"，选择克隆仓库中的 `project.godot` 文件。
 
