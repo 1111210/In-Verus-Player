@@ -2,7 +2,8 @@
 class_name SlideNote
 extends Node3D
 
-## 滑键：判定与单键同一套时间分档
+## 滑键（原版 Flick）：判定窗口是单键的 2 倍（50 / 100 / 200 ms），
+## 且在窗口内"吸附"到出现过的最优档位；过点后不再升档才落地。
 ## 规则见 Scripts/judges/slide_judge.gd。
 ## **反向滑动不成立**：滑动方向必须与谱面 direction 一致。
 ##
@@ -89,7 +90,7 @@ func _process(_delta):
 			return
 		return
 
-	# 吸附判定的等待结束 / 一直没滑到时限 -> 结算
+	# 过点后不能再升档 / 一直没滑到 -200ms -> 结算
 	var verdict := judge.poll(current_time)
 	if verdict != "":
 		_finish(verdict)
@@ -111,5 +112,13 @@ func is_judged() -> bool:
 
 func _finish(verdict: String) -> void:
 	# Break 0 分，其余按单键同一套分值；飘字走公共入口
-	get_parent().add_score(verdict, global_position)
-	get_parent().mark_for_destroy(self)
+	# 判定器就此锁定：自动播放直接调本函数，不经过 poll()，必须自己置位，
+	# 否则物件在被回收前还会再判一次（判定数量会多出来）。
+	if judge != null:
+		judge.finalized = true
+	var game = get_parent()
+	# 飘字落在滑键区域在判定线上的中点：不能用物件当前的 global_position ——
+	# 提前判定时它还没滑到判定线，拖到窗口末尾才判定时又可能已经出了画面。
+	var popup := Vector3((region_left + region_right) * 0.5, game.SKY_PLANE_Y, 0.0)
+	game.add_score(verdict, popup)
+	game.mark_for_destroy(self)

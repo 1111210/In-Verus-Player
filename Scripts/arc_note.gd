@@ -2,13 +2,18 @@
 class_name ArcNote
 extends Node3D
 
-## 空域。判定用 ArcJudge：每半拍一个判定区间，
-## "保持"状态 = 鼠标停在区域左右边界之内。区间到点即判，只剩两档：
-##  区间内保持 ≥30% 且 区间内离开总时长 ≤200ms -> Exact+，否则 Break。
-## 与长按不同：没有开头点击判定，也**不做延后判定**。
+## 空域。判定用 ArcJudge：每半拍一个判定点（tick），
+## "保持"状态 = 鼠标停在判定带之内。判定带比画面上的飘带**略宽**
+## （原版 SkyArea 的 0.02 归一化余量，见 ArcJudge.judge_band()）。
+## 判定点只有一个 tick 序列，到点即判，只剩两档：
+##  连段仍在（`_tfA`）-> Exact+，断连 / 强制 Miss 期 -> Break。
+## 与长按不同：没有开头点击判定。
+##
+## 连崩状态机是**每个物件独立**的，由手指位置驱动（见 SkyChain / ArcJudge）。
+## 本类负责画面（位置、可见性、配色）、把鼠标进/出判定带写进时间线，并每帧推进判定。
 ##
 ## 禁区物件直接继承本类：判定完全一致，只是把"保持"取反
-## 并换成红色系的贴图与配色。
+## （判定带向内缩 0.02，与空域恰好相反）并换成红色系的贴图与配色。
 
 const CLIP_SHADER: Shader = preload("res://Scripts/clip_behind_line.gdshader")
 
@@ -21,8 +26,7 @@ var speed_group: SpeedGroup = null
 var start_time: float
 var end_time: float
 var key_points: Array # [ [时间点, 左边界, 右边界,插值], ... ]
-
-# 判定：区间到点即判，状态源 = 鼠标/取反后的保持状态
+# 判定：判定点到点即判，状态源 = 鼠标进/出判定带的时间线
 var judge: ArcJudge = null
 var _state: StateTimeline = null
 var _finished: bool = false
@@ -67,13 +71,15 @@ func _ready():
 	_update_near_clip(game)              # 整条飘带都在空域平面上
 	if is_instance_valid(mesh_instance):
 		(mesh_instance.material_override as ShaderMaterial).set_shader_parameter("now_norm", -1.0)
+	# 判定器要先建好：网格构建要用它维护的飘带几何（judge.boundaries_at）
+	if judge == null:
+		judge = ArcJudge.new()        # 空域用基类；禁区在子类里先装好 ForbiddenJudge
+	judge.setup(game.judgement_ticks(start_time, end_time), start_time, end_time,
+		key_points, game.sky_margin_world(), band_margin_sign())
 	_build_mesh()                        # 网格只在这里建一次
 	_state = StateTimeline.new()
 	if game.is_autoplay():
 		_state.record(start_time, true)      # 自动播放：一直视为"保持"
-	if judge == null:
-		judge = ArcJudge.new()        # 空域用基类；禁区在子类里先装好 ForbiddenJudge
-	judge.setup(game.judgement_intervals(start_time, end_time))
 
 
 func _process(_delta):
@@ -94,13 +100,11 @@ func _process(_delta):
 	if visible:
 		_update_clip(game, current_time)
 
-# --- 判定：状态源 = 鼠标是否停在区域左右边界之内 ---
-	# 状态跳变已经在 on_mouse_segment() 里写入，这里只负责推进判定。
+# --- 判定：状态源 = 鼠标进/出判定带的时间线（连崩状态机每个物件独立）---
 	var cursor_x: float = game.sky_cursor.position.x
-	var inside := _is_inside(cursor_x, current_time)
-	var popup_position := Vector3(cursor_x, game.SKY_PLANE_Y + 0.35, -0.5)
+	var inside := judge.is_inside(cursor_x, current_time)
 	for entry in judge.step(current_time, _state):
-		game.add_interval_score(entry[1], popup_position)
+		game.add_interval_score(entry[1], _popup_position(int(entry[0])))
 	if game.is_autoplay():
 		change_mesh_color(color_safe)        # 自动播放恒为"安全"配色
 	elif current_time < start_time:
@@ -110,63 +114,48 @@ func _process(_delta):
 	else:
 		change_mesh_color(color_danger if judge.danger_state(inside) else color_safe)
 
-	# 判定结束：收尾剩余区间并回收
+	# 判定结束：收尾剩余判定点并回收
 	if not _finished and current_time >= end_time:
 		_finished = true
 		for entry in judge.finish(current_time, _state):
-			game.add_interval_score(entry[1], popup_position)
+			game.add_interval_score(entry[1], _popup_position(int(entry[0])))
 		game.mark_for_destroy(self)
 		return
 
+
+## ------------------------------------------------------------------ 判定接口
+## 判定带余量的方向：空域向外扩（+1），禁区向内缩（-1，见 ForbiddenNote）
+func band_margin_sign() -> float:
+	return 1.0
+
+
+## 判定点的飘字位置：该判定点时刻的判定带在空域判定线上的中点
+func _popup_position(index: int) -> Vector3:
+	var game = get_parent()
+	var band := judge.judge_band(float(judge.ticks[index]))
+	return Vector3((band.x + band.y) * 0.5, game.SKY_PLANE_Y, 0.0)
+
+
 ## ------------------------------------------------------------------ 判定器接口
-## 主程序每帧把"这一帧的鼠标线段"送过来：帧首-> 帧末。
-## 线段内鼠标位置与飘带左右边界都按线性处理，解出**精确的进入 / 离开时刻**再写进
-## 状态时间线 —— 鼠标在帧中间穿过边界线也能算准，不受帧率影响。
-## game.mouse_interpolation = false 时退回"每帧采一次状态"的老行为。
-func on_mouse_segment(seg: Dictionary) -> void:
+## 主程序每帧把当前光标位置送过来（**只做逐帧采样**，不做帧内线性插值估计）：
+## 逻辑迭代率可以开到上千 Hz，一帧内的位移远小于判定带宽度，插值估计已无意义。
+## 采样结果写进状态时间线，判定机与连崩状态机都按这些逐帧跳变积分。
+func sample_mouse(time: float, cursor_x: float) -> void:
 	var game = get_parent()
 	if _finished or game.is_autoplay():
 		return                       # 自动播放恒为保持，不接受鼠标状态
-	var t0: float = seg["t0"]
-	var t1: float = seg["t1"]
-	if not game.mouse_interpolation:
-		_state.record(t1, judge.held_state(_is_inside(float(seg["x1"]), t1)))
-		return
-	var b0 := get_boundaries_at_time(clampf(t0, start_time, end_time))
-	var b1 := get_boundaries_at_time(clampf(t1, start_time, end_time))
-	_state.record(t0, judge.held_state(_inside_of(float(seg["x0"]), b0)))
-	for span in MouseTrack.inside_spans(t0, float(seg["x0"]), t1, float(seg["x1"]),
-			b0.x, b0.y, b1.x, b1.y):
-		_state.record(float(span[0]), judge.held_state(true))
-		# 只有"确实在帧内离开区域"才记离开：贴着帧末结束的区段说明这一帧结束时仍在区域内，
-		# 后续状态由下一帧的帧首记录接手 —— 否则每个帧边界都会多写一对无意义的跳变，
-		# 卡顿跳帧时时间线会停在"离开"上，把整段区间误判成没保持。
-		if float(span[1]) < t1 - 1e-9:
-			_state.record(float(span[1]), judge.held_state(false))
+	_state.record(time, judge.held_state(judge.is_inside(cursor_x, time)))
 
 
 func is_judged() -> bool:
 	return _finished
 
 
-## 鼠标是否落在给定边界内
-func _inside_of(cursor_x: float, bounds: Vector2) -> bool:
-	return cursor_x >= bounds.x and cursor_x <= bounds.y
-
-
-## 鼠标此刻是否停在空域的左右边界之内
-func _is_inside(cursor_x: float, time: float) -> bool:
-	# 超出 [start, end] 的时刻按最近的端点算：判定窗口之外用不到它，
-	# 但这样"还没开始时"的状态记录与配色都不会拿到 (0,0) 这种无效边界
-	var bounds := get_boundaries_at_time(clampf(time, start_time, end_time))
-	return cursor_x >= bounds.x and cursor_x <= bounds.y
-
-
 ## 本物件贡献的判定数量
 func judgement_point_count() -> int:
 	if judge == null:
 		return 0
-	return judge.intervals.size()
+	return judge.judgement_point_count()
 
 
 ## 物件还没到判定线时的配色：一律安全色。
@@ -280,22 +269,6 @@ func _update_near_clip(game) -> void:
 		(mat as ShaderMaterial).set_shader_parameter("near_z", near_z)
 
 
-# 根据歌曲时间，计算出当前光标应该在的左右边界
+## 飘带在各时刻的左右边界（世界坐标）—— 网格构建用，几何都由 ArcJudge 维护
 func get_boundaries_at_time(time: float) -> Vector2:
-	# 如果时间超出了 Arc 的范围，返回一个无效值
-	if time < start_time or time > end_time:
-		return Vector2.ZERO # 或者其他表示无效的标记
-	# 找到当前时间所在的区间
-	for i in range(key_points.size() - 1):
-		var p1 = key_points[i]
-		var p2 = key_points[i+1]
-		if time >= p1[0] and time <= p2[0]:
-			# 找到了！p1 和 p2 就是我们要插值的两个点
-			var t = inverse_lerp(p1[0], p2[0], time) # 计算插值因子 (0-1)
-
-			var current_left_x = lerp(p1[1], p2[1], t)
-			var current_right_x = lerp(p1[2], p2[2], t)
-
-			return Vector2(current_left_x, current_right_x)
-
-	return Vector2.ZERO # 理论上不会到这里
+	return judge.boundaries_at(time)

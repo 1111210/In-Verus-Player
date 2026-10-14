@@ -76,8 +76,7 @@ func on_press(press_time: float, track: int) -> void:
 		return
 	judged = true
 	var game = get_parent()
-	game.add_score(judge.verdict_for(press_time),
-		Vector3(game.TRACKS_X[track], game.TRACKS_Y[track] + 0.3, -0.5))
+	game.add_score(judge.verdict_for(press_time), _popup_position(game))
 	game.mark_for_destroy(self)
 
 
@@ -147,15 +146,15 @@ func _process(_delta):
 			return
 		return
 
-	# 判定窗口走完仍没人按 -> Break，然后交给主程序销毁
-	if current_time > target_time + TapJudge.WINDOW:
+	# 超过 +100ms 仍没人按 -> Break（原版只有"太晚"才自动判 Miss），然后交给主程序销毁
+	if current_time > target_time + TapJudge.LATE_LIMIT:
 		game.add_score("Break", _popup_position(game))
 		judged = true
 		game.mark_for_destroy(self)
 		return
 
 
-## 飘字位置：键宽中心上方
+## 飘字位置：判定线上的键宽中心
 func _popup_position(game) -> Vector3:
 	return Vector3(game.lane_center_x(lane_start, lane_end),
-		game.TRACKS_Y[lane_start] + 0.3, -0.5)
+		game.ground_plane_y(lane_start, lane_end) - game.NOTE_PLANE_PAD, 0.0)

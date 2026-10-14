@@ -4,6 +4,8 @@
 
 [node name="JudgementDisplay" type="Label3D"]
 billboard = 2
+no_depth_test = true
+render_priority = 100
 text = "Z_06"
-font_size = 72
+font_size = 48
 script = ExtResource("1_ke7x3")

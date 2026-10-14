@@ -1,96 +1,146 @@
 class_name ArcJudge
 extends RefCounted
 
-## 空域 / 禁区的区间判定机。
+## 空域（原版 SkyArea）判定机：**每个物件一份连崩状态机**，由手指位置驱动
+## （见 SkyChain；原版反编译里那套全局状态 / `_sfA` 采样可能是失真结果，不采用）。
 ##
-## 规则：每半拍一个判定区间，区间结束时立刻结算，只看两件事 ——
-##  * 完成度：区间内处于"保持"状态的时长 ≥ 30% × 区间长度；
-##  * 宽限：区间内"离开"的总时长 ≤ 200ms。
-## 两条同时满足 -> **Exact+**，否则 -> **Break**，没有 Near、没有中间档。
+## 判定点：半拍网格上的 tick，末尾离最后一个网格点 ≥2ms 才补一点
+## （见 `GameMain.judgement_ticks()`）。每个判定点只有两档：
+##   * 连段仍在（安全时长 > 0）-> Exact+（原版 Shiny）；
+##   * 强制 Miss 期 / 音符结束时已断连 -> Break（原版 Miss）；
+##   * 已断连但强制期已过 -> 判定点挂起，等回到带内复活或等音符结束一次性 Break。
 ##
-## 两个条件都是"离开时长"的函数，所以实现上只算一次 away：
-##  完成度 ≥ 30% <=> away ≤ 70% × 区间长度；
-##  宽限 <=> away ≤ 200ms。
-##
-## 与长按的三处不同：
-##  * 没有开头点击判定；
-##  * **不做延后判定**：away 只统计"区间内部"的离开，不跨区间累计，也不等区间
-##  结束之后的重新进入 —— 区间到点即判；
-##  * 没有 Near：区间内离开过就只剩 Exact+ / Break 两种结果。
-##
-## "保持"状态由调用方写入 StateTimeline。空域 = 鼠标停在区域内，
-## 禁区取反。
+## 判定带：空域比画面上的飘带向外扩 0.02（归一化），禁区向内缩 0.02
+## （原版常量 `_VD._LEA = 0.02f`）。
 
-## 区间内至少要完成的占比
-const MIN_HOLD_RATIO := 0.3
-## 区间内允许的"离开"总时长上限
-const MAX_AWAY_SEC := 0.2
+var start_time: float = 0.0
+var end_time: float = 0.0
+## [ [时间, 左边界, 右边界, 插值], ... ]（世界坐标）
+var key_points: Array = []
+## 判定带余量的方向：+1 = 空域（外扩）、-1 = 禁区（内缩）
+var band_margin_sign: float = 1.0
+## 归一化余量换算出的世界坐标长度
+var band_margin: float = 0.0
 
-var intervals: Array = []        # [[start_sec, end_sec], ...] 按时间升序
-var verdicts: Array = []         # 与 intervals 等长；"" = 未判
+## 判定点时刻（秒，升序；空域没有"开头点击"）
+var ticks: Array = []
+## 与 ticks 等长："" = 还没落定
+var verdicts: Array = []
 var judged_count: int = 0
 
-var _next: int = 0               # 下一个待判定的区间下标
+## 本物件自己的连崩状态机
+var chain: SkyChain = SkyChain.new()
 
 
-func setup(interval_list: Array) -> void:
-	intervals = interval_list.duplicate(true)
+func setup(tick_times: Array, start_sec: float, end_sec: float, points: Array,
+		margin_world: float = 0.0, margin_sign: float = 1.0) -> void:
+	ticks = tick_times.duplicate()
 	verdicts = []
-	verdicts.resize(intervals.size())
+	verdicts.resize(ticks.size())
 	verdicts.fill("")
 	judged_count = 0
-	_next = 0
+	start_time = start_sec
+	end_time = maxf(end_sec, start_sec)
+	key_points = points
+	band_margin = margin_world
+	band_margin_sign = margin_sign
+	chain.reset(start_time)
+
+
+func judgement_point_count() -> int:
+	return ticks.size()
 
 
 func is_finished() -> bool:
-	return judged_count >= intervals.size()
+	return judged_count >= ticks.size()
 
 
-## 鼠标此刻位于区域内时，算不算"保持" —— 空域算，禁区取反
+# ------------------------------------------------------------------ 判定带
+## 画面上的飘带边界（关键点之间线性插值；区间外按最近端点钳制）
+func boundaries_at(time: float) -> Vector2:
+	var t := clampf(time, start_time, end_time)
+	if key_points.is_empty():
+		return Vector2.ZERO
+	if key_points.size() == 1 or t <= float(key_points[0][0]):
+		return Vector2(float(key_points[0][1]), float(key_points[0][2]))
+	for i in range(key_points.size() - 1):
+		var p1 = key_points[i]
+		var p2 = key_points[i + 1]
+		if t >= float(p1[0]) and t <= float(p2[0]):
+			var k := inverse_lerp(float(p1[0]), float(p2[0]), t)
+			return Vector2(lerpf(float(p1[1]), float(p2[1]), k), lerpf(float(p1[2]), float(p2[2]), k))
+	var last = key_points[key_points.size() - 1]
+	return Vector2(float(last[1]), float(last[2]))
+
+
+## 判定带：空域 = 飘带 ± 0.02（外扩，更好打）；禁区 = 中心不动、向内缩 0.02
+func judge_band(time: float) -> Vector2:
+	var bounds := boundaries_at(time)
+	var margin := band_margin * band_margin_sign
+	if margin >= 0.0:
+		return Vector2(bounds.x - margin, bounds.y + margin)
+	# 禁区：向内缩（窄于两倍余量时收成一条线，不会反向）
+	var center := (bounds.x + bounds.y) * 0.5
+	var half: float = maxf(0.0, (bounds.y - bounds.x) * 0.5 + margin)
+	return Vector2(center - half, center + half)
+
+
+## 鼠标此刻是否落在判定带内
+func is_inside(cursor_x: float, time: float) -> bool:
+	var bounds := judge_band(time)
+	return cursor_x >= bounds.x and cursor_x <= bounds.y
+
+
+## "保持"状态：空域 = 鼠标停在带内；禁区取反（见 ForbiddenJudge）
 func held_state(inside: bool) -> bool:
 	return inside
 
 
-## 画面上要不要给"危险"配色 —— 空域 = 不在区域内，禁区 = 停在区域内
+## 画面上要不要给"危险"配色：空域 = 不在带内，禁区 = 停在带内
 func danger_state(inside: bool) -> bool:
 	return not inside
 
 
+# ------------------------------------------------------------------ 每帧判定
 ## 推进到 now；返回本帧新产生的判定 [[下标, verdict], ...]
+## history 里的进/出带跳变由 ArcNote 逐帧写入（只逐帧采样，不做帧内插值估计）。
 func step(now: float, history: StateTimeline) -> Array:
 	var out: Array = []
-	while _next < intervals.size() and now >= float(intervals[_next][1]) - 1e-9:
-		_evaluate(_next, history, out)
-		_next += 1
+	# 到点的判定点逐个结算：先把状态机推进到判定点自己的时刻，再给档位
+	for i in range(ticks.size()):
+		if verdicts[i] != "":
+			continue
+		var tick_time := float(ticks[i])
+		if tick_time > now + 1e-9:
+			break
+		chain.advance_to(tick_time, history)
+		var verdict := _judge_tick(now)
+		if verdict != "":
+			verdicts[i] = verdict
+			judged_count += 1
+			out.append([i, verdict])
+	# 状态机再推进到"现在"（最多推到音符结尾：区间之外的手指位置不参与成活判定）
+	chain.advance_to(minf(now, end_time), history)
 	return out
 
 
-## 这一段结束时调用：把还没判的区间按同一条规则收尾
+## 这一段结束时调用：把还挂着的判定点收尾
 func finish(now: float, history: StateTimeline) -> Array:
+	chain.advance_to(minf(now, end_time), history)
 	var out: Array = []
-	while _next < intervals.size():
-		_evaluate(_next, history, out)
-		_next += 1
+	for i in range(ticks.size()):
+		if verdicts[i] != "":
+			continue
+		var verdict := "Exact+" if (chain.alive and not chain.is_forced()) else "Break"
+		verdicts[i] = verdict
+		judged_count += 1
+		out.append([i, verdict])
 	return out
 
 
-func _evaluate(index: int, history: StateTimeline, out: Array) -> void:
-	var start_sec := float(intervals[index][0])
-	var end_sec := float(intervals[index][1])
-	var length := maxf(0.0, end_sec - start_sec)
-	# 区间内"离开"的总时长 = 区间长度 − 区间内保持的总时长
-	var away := maxf(0.0, length - history.held_duration(start_sec, end_sec))
-	var ok := length > 0.0 \
-		and away <= length * (1.0 - MIN_HOLD_RATIO) + 1e-9 \
-		and away <= MAX_AWAY_SEC + 1e-9
-	_set_verdict(index, "Exact+" if ok else "Break", out)
-
-
-func _set_verdict(index: int, verdict: String, out: Array) -> void:
-	if index < 0 or index >= verdicts.size():
-		return
-	if verdicts[index] != "":
-		return
-	verdicts[index] = verdict
-	judged_count += 1
-	out.append([index, verdict])
+func _judge_tick(now: float) -> String:
+	if chain.is_forced():
+		return "Break"                          # 强制 Miss 期：一律 Break
+	if not chain.alive:
+		return "Break" if now > end_time + 1e-9 else ""   # 结束时仍未成活 -> Break
+	return "Exact+"                             # 连段仍在 -> Exact+

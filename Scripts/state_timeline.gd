@@ -4,11 +4,12 @@ extends RefCounted
 ## 一个布尔状态的时间线：记录 [时刻, 是否处于"保持"状态] 的跳变点。
 ## 两种用法共用同一套查询：
 ##  * 地面长按：状态 = 该轨按键是否按下；
-##  * 空域：状态 = 鼠标是否停在空域左右边界之内。
+##  * 空域 / 禁区：状态 = 鼠标是否停在判定带之内（禁区取反）。
 ##
-## 判定需要"某个区间内是否进入过 / 是否离开过 / 区间结束时是什么状态"，
-## 用跳变点查询比每帧采样更精确，也不受帧率影响
-##
+## 判定需要三种查询，都按跳变点算（跳变点由调用方逐帧写入）：
+##  * state_at()                  —— 此刻是否处于保持状态；
+##  * last_event_at_or_before()   —— 最近一次按下/抬起事件（长按 tick 的松手宽容用）；
+##  * transition_times_between()  —— 区间内的全部跳变（连崩状态机按这些时刻分段积分）。
 ##
 ## 只保留最近 HISTORY_SECONDS 秒，避免长时间游玩后无限增长。
 
@@ -58,71 +59,30 @@ func state_at(t: float) -> bool:
 	return _downs[best] == 1
 
 
-## (t0, t1] 内是否有进入跳变
-func pressed_between(t0: float, t1: float) -> bool:
-	return _has_transition(t0, t1, 1)
-
-
-## (t0, t1] 内是否有离开跳变
-func released_between(t0: float, t1: float) -> bool:
-	return _has_transition(t0, t1, 0)
-
-
-func _has_transition(t0: float, t1: float, flag: int) -> bool:
-	for i in _times.size():
-		if _times[i] <= t0 + 1e-9:
-			continue
-		if _times[i] > t1 + 1e-9:
-			break
-		if _downs[i] == flag:
-			return true
-	return false
-
-
-## ≤ t 的最近一次"离开"时刻；没有则返回 -1
-func last_release_at_or_before(t: float) -> float:
-	var found := -1.0
+## ≤ t 的最近一次跳变时刻（按下 / 抬起都算）；没有则返回 -INF。
+## 对应原版轨道状态里的 _nfA（按下、抬起那一刻各写一次的事件时刻），
+## 长按 tick 的"松手宽容"要用它当输入时刻。
+func last_event_at_or_before(t: float) -> float:
+	var found := -INF
 	for i in _times.size():
 		if _times[i] > t + 1e-9:
 			break
-		if _downs[i] == 0:
-			found = _times[i]
+		found = _times[i]
 	return found
 
 
-## [t0, t1] 内最早的"进入"时刻；没有则返回 -1
-func first_press_between(t0: float, t1: float) -> float:
-	for i in _times.size():
-		if _times[i] < t0 - 1e-9:
-			continue
-		if _times[i] > t1 + 1e-9:
-			break
-		if _downs[i] == 1:
-			return _times[i]
-	return -1.0
-
-
-## [t0, t1] 内处于"保持"状态的总时长：按跳变点精确积分。
-## 空域/禁区的区间判定用它算"这个区间里到底保持了多少"。
-func held_duration(t0: float, t1: float) -> float:
-	if t1 <= t0:
-		return 0.0
-	var total := 0.0
-	var cursor := t0
-	var held := state_at(t0)
+## (t0, t1] 内的全部跳变时刻（升序）。连崩状态机按这些时刻分段积分，
+## 于是"离开多久"是精确值，而不是按帧采样出来的近似值。
+func transition_times_between(t0: float, t1: float) -> PackedFloat64Array:
+	var out := PackedFloat64Array()
 	for i in _times.size():
 		var t := _times[i]
 		if t <= t0 + 1e-9:
 			continue
-		if t >= t1 - 1e-9:
+		if t > t1 + 1e-9:
 			break
-		if held:
-			total += t - cursor
-		cursor = t
-		held = _downs[i] == 1
-	if held:
-		total += t1 - cursor
-	return clampf(total, 0.0, t1 - t0)
+		out.append(t)
+	return out
 
 
 func describe() -> String:

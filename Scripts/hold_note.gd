@@ -32,8 +32,8 @@ var speed_group: SpeedGroup = null
 var judge: HoldJudge = null
 
 var _finished: bool = false
-# 多轨：各轨按键状态合成出的"范围内是否至少一条按住"
-var _multi_state: StateTimeline = null
+# 判定用的轨道状态（按住位 + 最近一次按下/抬起事件时刻）
+var _lanes: HoldLaneState = null
 # 自动播放：从头部起一直"按住"
 var _auto_state: StateTimeline = null
 # 每条轨道复制出来的分片：[身体基准变换, 头部基准变换, 身体节点, 头部节点]
@@ -97,12 +97,17 @@ func _ready() -> void:
 		node.material_override = copies[key]
 	_update_near_clip(game)
 
-	_multi_state = StateTimeline.new()
 	_auto_state = StateTimeline.new()
 	if game.is_autoplay():
 		_auto_state.record(head_time, true)
+	# 判定窗口内的轨道状态：单轨直接用该轨时间线，多轨由 HoldLaneState 取最优轨
+	_lanes = HoldLaneState.new()
+	if game.is_autoplay():
+		_lanes.setup_single(_auto_state, lane_start, lane_end)
+	else:
+		_lanes.setup(game.track_keys, lane_start, lane_end)
 	judge = HoldJudge.new()
-	judge.setup(game.judgement_intervals(head_time, tail_time), head_time)
+	judge.setup(game.judgement_ticks(head_time, tail_time), head_time)
 
 
 # ------------------------------------------------------------------ 判定器接口
@@ -121,7 +126,7 @@ func is_judged() -> bool:
 
 
 ## 接收到一次键盘按下——
-## 判定器给开头点击定档，其余区间照常在 _process 里推进。
+## 判定器给开头点击定档，其余判定点照常在 _process 里推进。
 func on_press(press_time: float, _track: int) -> void:
 	if judge == null or _finished:
 		return
@@ -129,11 +134,11 @@ func on_press(press_time: float, _track: int) -> void:
 		get_parent().add_interval_score(entry[1], _popup_position())
 
 
-## 长按的飘字位置：跨轨范围的中心上方
+## 长按的飘字位置：跨轨范围中心、地面判定线高度
 func _popup_position() -> Vector3:
 	var game = get_parent()
 	return Vector3(game.lane_center_x(lane_start, lane_end),
-		game.TRACKS_Y[lane_start] + 0.3, -0.5)
+		game.ground_plane_y(lane_start, lane_end) - game.NOTE_PLANE_PAD, 0.0)
 
 
 func game_far_z() -> float:
@@ -196,11 +201,11 @@ func covers_lane(lane: int) -> bool:
 	return lane >= lane_start and lane <= lane_end
 
 
-## 本物件贡献的判定数量：开头点击 1 个 + 每个判定区间 1 个
+## 本物件贡献的判定数量：开头点击 1 个 + 每个 tick 1 个
 func judgement_point_count() -> int:
 	if judge == null:
 		return 1
-	return judge.intervals.size() + 1
+	return judge.judgement_point_count()
 
 
 func _process(_delta: float) -> void:
@@ -223,19 +228,21 @@ func _process(_delta: float) -> void:
 		_update_pieces(game)
 
 	# --- 判定 ---
-	var history := _judge_history(game, now)
 	var popup := _popup_position()
 	# 自动播放：输入被忽略、没人会派发按键，开头点击直接按"正好命中"补一次
 	if game.is_autoplay() and not judge.head_judged and now >= head_time:
 		for entry in judge.on_press(head_time):
 			game.add_interval_score(entry[1], popup)
-	for entry in judge.step(now, history):
+	# 提前松手宽恕：音符已经开始、范围内没有任何轨道按住、还剩 >50ms 时标记一次
+	if now >= head_time and not _lanes.any_held(now) and (tail_time - now) * 1000.0 > 50.0:
+		judge.mark_early_release()
+	for entry in judge.step(now, _lanes):
 		game.add_interval_score(entry[1], popup)
 
-	# 长按结束：所有延后判定立即收尾
-	if not _finished and now >= tail_time:
+	# 长按结束：开头点击与全部 tick 都已落定 -> 收尾并回收
+	if not _finished and judge.is_finished():
 		_finished = true
-		for entry in judge.finish(now, history):
+		for entry in judge.finish(now, _lanes):
 			game.add_interval_score(entry[1], popup)
 		game.mark_for_destroy(self)
 		return
@@ -263,23 +270,3 @@ func _update_pieces(game) -> void:
 		(entry[2] as MeshInstance3D).transform = (entry[0] as Transform3D) * body_z
 		(entry[3] as MeshInstance3D).transform = (entry[1] as Transform3D) * head_z
 		(entry[3] as MeshInstance3D).visible = show_head
-
-
-## 判定用的状态时间线：
-##  * 自动播放：一直保持；
-##  * 单轨：直接用该轨的按键时间线；
-##  * 多轨：把"范围内是否至少有一条轨道按下"合成成一条时间线 ——
-##  中途换轨不会产生"松开"，只有全部松开才算一次松手。
-func _judge_history(game, now: float) -> StateTimeline:
-	if game.is_autoplay():
-		return _auto_state
-	if lane_start == lane_end:
-		return game.track_history(lane_start)
-	var held := false
-	for lane in range(lane_start, lane_end + 1):
-		if game.track_history(lane).state_at(now):
-			held = true
-			break
-	if _multi_state.state_at(now) != held:
-		_multi_state.record(now, held)
-	return _multi_state

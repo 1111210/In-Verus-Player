@@ -143,9 +143,7 @@ mesh = SubResource("PlaneMesh_y0gf2")
 [node name="UI" type="CanvasLayer" parent="." unique_id=1537970974]
 script = ExtResource("9_gameui")
 
-[node name="ScoreDisplay" type="Label3D" parent="." unique_id=435325375]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.8205142, 3.4637258, -1.2485552)
-pixel_size = 0.0075
+[node name="ScoreOverlay" type="CanvasLayer" parent="." unique_id=435325375]
 script = ExtResource("6_blpvf")
 
 [node name="SkyCursor" parent="." unique_id=495614101 instance=ExtResource("7_12ds4")]

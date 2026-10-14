@@ -2,7 +2,7 @@
 extends Node3D
 
 @onready var music_player = $MusicPlayer
-@onready var score_display = $ScoreDisplay
+@onready var score_display = $ScoreOverlay
 @onready var sky_cursor = $SkyCursor
 @onready var ui: GameUI = $UI
 
@@ -48,7 +48,7 @@ const SLIDE_NOTE_SCENE = preload("res://Scenes/slide_note.tscn")
 const HOLD_NOTE_SCENE = preload("res://Scenes/hold_note.tscn")
 # 预加载 ForbiddenNote 场景
 const FORBIDDEN_NOTE_SCENE = preload("res://Scenes/forbidden_note.tscn")
-# 长按判定区间长度：每半拍一个判定区间
+# 长按 / 空域的判定点间隔：每半拍一个 tick（原版 _pb 的 T = 60000/BPM × 0.5 ms）
 const HOLD_INTERVAL_BEATS = 0.5
 # 进入游戏后先跑这么久的预备时间
 const LEAD_IN_SECONDS = 3.0
@@ -58,6 +58,9 @@ const SKY_MIN_X := -3.5
 const SKY_MAX_X := 3.5
 # 空域 / 禁区 / 滑键所在的平面高度
 const SKY_PLANE_Y := 0.675
+# 空域 / 禁区判定带的横向余量（归一化 0..1）—— 原版 `_VD._LEA = 0.02f`。
+# 空域把判定带向外扩这么多，禁区则向内缩同样多（"与空域恰好相反"）。
+const SKY_MARGIN_NORM := 0.02
 # 地面分片自身的厚度余量：轨道平面高度 + 它 = 物件的最高几何面。
 # 可见性与近端裁剪都按"最高几何面"算，宁可多画一点，也不裁掉画面里的像素。
 const NOTE_PLANE_PAD := 0.03
@@ -111,7 +114,7 @@ var _last_note_time: float = 0.0
 var chart_note_count: int = 0
 # 结算统计
 var counts := {"Exact+": 0, "Exact": 0, "Near": 0, "Break": 0}
-# 自动播放：忽略输入、不捕捉鼠标，所有物件在判定线 / 判定区间结束处自动 Exact+
+# 自动播放：忽略输入、不捕捉鼠标，所有判定点自动 Exact+
 var autoplay: bool = false
 var _first_note_time: float = 0.0
 var _silent_clock: bool = false
@@ -157,6 +160,10 @@ var scroll_span_ms: float = DEFAULT_SCROLL_SPAN_MS
 var _z_near_cache: Dictionary = {}
 
 func _ready():
+	# 可选的手动渲染循环调度器（默认 engine 模式：只统计，不干预引擎渲染循环）。
+	# 需要 `--disable-render-loop` 配合，见 Scripts/render_scheduler.gd 顶部说明。
+	var scheduler := RenderScheduler.new(RenderScheduler.parse_args(OS.get_cmdline_user_args()))
+	add_child(scheduler)
 	# 游戏开始时调用
 	track_keys = []
 	for i in range(6):
@@ -229,6 +236,7 @@ func _on_menu_pressed() -> void:
 	is_playing = false
 	music_player.stop()
 	ui.show_menu()
+	score_display.hide_hud()
 	_clear_track_lights()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	get_tree().paused = true
@@ -250,9 +258,8 @@ func _start_run() -> void:
 	# —— 表现就是"重开一局后完全不按也能拿 Exact+"。
 	for history in track_keys:
 		history.clear()
-	# 输入端状态复位：上一局的待派发按键与鼠标线段都不能带进新的一局
+	# 输入端状态复位：上一局的待派发按键不能带进新的一局
 	_pending_presses.clear()
-	_mouse_seg_valid = false
 	_clear_track_lights()
 	scroll_span_ms = DEFAULT_SCROLL_SPAN_MS / maxf(0.05, speed_multiplier)
 	_build_speed_groups()
@@ -268,7 +275,7 @@ func _start_run() -> void:
 	scores = 0
 	score_units = 0
 	counts = {"Exact+": 0, "Exact": 0, "Near": 0, "Break": 0}
-	score_display.scores = 0
+	score_display.reset()
 	chart_note_count = _count_objects()
 	# 一倍得分 = 1e8 / 总判定数量
 	base_score = TOTAL_SCORE / float(judge_point_count)
@@ -290,6 +297,8 @@ func _start_run() -> void:
 	_anchor_clock()
 	is_playing = true
 	mode = Mode.PLAYING
+	score_display.set_chart_info(chart_info.get("metadata", {}))
+	score_display.show_hud()
 	ui.show_playing()
 	# 自动播放不捕捉鼠标
 	if sky_cursor != null:
@@ -316,6 +325,7 @@ func _finish_run() -> void:
 	if judged_total != judge_point_count:
 		print("[结算] 判定数量对不上：实际产生 %d 个，打分用的总判定点 %d 个（差 %d）" % [
 			judged_total, judge_point_count, judged_total - judge_point_count])
+	score_display.hide_hud()
 	ui.show_result(int(round(scores)), counts, chart_note_count, autoplay,
 		judge_point_count, base_score)
 	get_tree().paused = true
@@ -521,9 +531,8 @@ func _pump_input() -> void:
 	_run_activation_queue()
 	for history in track_keys:
 		history.prune(song_position_sec)
-	_update_mouse_segment()
 	_dispatch_presses()
-	_deliver_mouse_segment()
+	_deliver_mouse_sample()
 	_dispatch_swipe()
 
 
@@ -631,18 +640,18 @@ func _build_notes():
 		# 多轨: [起始, 起始轨, 结束轨, 时长, 速度组]
 		var hold_head := float(entry[0])
 		var hold_tail := hold_head + (float(entry[3]) if entry.size() >= 5 else float(entry[2]))
-		# 长按 = 开头点击 1 个 + 每个判定区间 1 个
-		judge_point_count += 1 + judgement_intervals(hold_head, hold_tail).size()
+		# 长按 = 开头点击 1 个 + 每个 tick 1 个
+		judge_point_count += 1 + judgement_ticks(hold_head, hold_tail).size()
 		if entry.size() >= 5:
 			spawn_hold(entry[0], int(entry[1]), int(entry[2]), entry[3], group_of(entry[4]))
 		else:
 			spawn_hold(entry[0], int(entry[1]), int(entry[1]), entry[2],
 				group_of(entry[3] if entry.size() > 3 else 0))
 	for entry in _chart_list("regions"):
-		judge_point_count += judgement_intervals(float(entry[0]), float(entry[1])).size()
+		judge_point_count += judgement_ticks(float(entry[0]), float(entry[1])).size()
 		spawn_arc(entry, group_of(entry[3] if entry.size() > 3 else 0))
 	for entry in _chart_list("forbiddens"):
-		judge_point_count += judgement_intervals(float(entry[0]), float(entry[1])).size()
+		judge_point_count += judgement_ticks(float(entry[0]), float(entry[1])).size()
 		spawn_forbidden(entry, group_of(entry[3] if entry.size() > 3 else 0))
 	for entry in _chart_list("slides"):
 		judge_point_count += 1                    # 滑键也是 1 个判定点
@@ -930,38 +939,16 @@ func lane_piece_transform(template: MeshInstance3D, a: float, b: float) -> Trans
 	return Transform3D(Basis.from_scale(Vector3(s, 1.0, 1.0)), Vector3(shift, 0.0, 0.0)) * template.transform
 
 
-# --- 鼠标线段：把"帧首位置/时刻 -> 帧末位置/时刻"记下来，交给空域/禁区做帧内插值 ---
-## 是否用线性插值估计鼠标进/出区域的时刻
-##
-var mouse_interpolation: bool = true
-var _mouse_prev_x: float = 0.0
-var _mouse_prev_time: float = 0.0
-var _mouse_now_x: float = 0.0
-var _mouse_now_time: float = 0.0
-var _mouse_seg_valid: bool = false
-
-## 本帧的鼠标线段 {t0, x0, t1, x1}
-func mouse_segment() -> Dictionary:
-	return {"t0": _mouse_prev_time, "x0": _mouse_prev_x, "t1": _mouse_now_time, "x1": _mouse_now_x}
-
-func _update_mouse_segment() -> void:
-	_mouse_prev_x = _mouse_now_x
-	_mouse_prev_time = _mouse_now_time
-	_mouse_now_x = sky_cursor.position.x
-	_mouse_now_time = song_position_sec
-	if not _mouse_seg_valid:
-		# 本局第一帧：线段退化成一个点，避免用上一局残留的鼠标位置
-		_mouse_prev_x = _mouse_now_x
-		_mouse_prev_time = _mouse_now_time
-		_mouse_seg_valid = true
-
-## 把鼠标线段送给受影响物件
-func _deliver_mouse_segment() -> void:
-	var seg := mouse_segment()
+# --- 鼠标采样：每帧采一次光标位置，交给空域/禁区写进状态时间线 ---
+## 只做逐帧采样，不再估计"帧内鼠标从哪走到哪"：现在逻辑迭代率可以开到上千 Hz，
+## 一帧内的位移远小于判定带宽度，线性插值估计已经没有意义。
+func _deliver_mouse_sample() -> void:
+	var cursor_x: float = sky_cursor.position.x
+	var now: float = song_position_sec
 	for i in get_child_count():
 		var node := get_child(i)
 		if node is ArcNote and node.is_processing():
-			node.on_mouse_segment(seg)
+			node.sample_mouse(now, cursor_x)
 
 
 ## 本帧光标的横向移动 = 一次滑动；派发给所有"滑动区间与滑键区域相交"的滑键。
@@ -988,27 +975,37 @@ func _dispatch_swipe() -> void:
 			node.on_swipe(from_x, cursor_x, song_position_sec)
 
 
-## 把 [head, tail] 切成每半拍一个判定区间。
-## 地面长按与空域/禁区都用这套切分；末尾不足半拍的那一段同样算一个区间。
-func judgement_intervals(head_sec: float, tail_sec: float) -> Array:
+## 判定点（tick）时刻表 —— 与原版 `LogicalNotePlayer._pb` 的生成规则一致：
+##  * 间隔 T = 半拍 = 60000/BPM × 0.5 毫秒；BPM ≥ 249.99 时先把 BPM 减半（T 翻倍）；
+##  * 在 head + T、head + 2T、… ≤ tail 上各放一个 tick；
+##  * 末尾再补一个落在 tail 的 tick，但它离最后一个网格点不足 2ms 时省略
+##    （"不足半拍"的物件因此只剩末尾这一个点；时长 < 2ms 时连它都没有）；
+##  * 地面长按另外还有"开头点击"那一个判定点，不在这里返回。
+func judgement_ticks(head_sec: float, tail_sec: float) -> Array:
 	var out: Array = []
-	if tail_sec <= head_sec:
+	var duration := tail_sec - head_sec
+	if duration <= 0.0:
 		return out
-	if timing == null:
-		out.append([head_sec, tail_sec])
-		return out
-	var head_beat := timing.seconds_to_beat(head_sec)
-	var tail_beat := timing.seconds_to_beat(tail_sec)
-	var beat := head_beat
+	var bpm: float = 120.0 if timing == null else timing.bpm_at(head_sec)
+	if bpm >= 249.99:
+		bpm *= 0.5                     # 半拍过密：先把 BPM 减半
+	var tick_sec: float = HOLD_INTERVAL_BEATS * 60.0 / maxf(1e-6, bpm)
+	var offset := 0.0
 	var guard := 0
-	while beat < tail_beat - 1e-9:
-		var next_beat: float = minf(beat + HOLD_INTERVAL_BEATS, tail_beat)
-		out.append([timing.beat_to_seconds(beat), timing.beat_to_seconds(next_beat)])
-		beat = next_beat
+	while duration + 1e-9 >= offset + tick_sec:
+		offset += tick_sec
+		out.append(head_sec + offset)
 		guard += 1
 		if guard > 100000:
 			break
+	if duration - offset >= 0.002 - 1e-9:
+		out.append(head_sec + duration)
 	return out
+
+
+## 归一化横向余量（原版 0.02）换算到播放器的世界坐标
+func sky_margin_world() -> float:
+	return SKY_MARGIN_NORM * (SKY_MAX_X - SKY_MIN_X)
 
 
 ## 一个判定点的"一倍得分" = 1e8 / 本谱面总判定数量
@@ -1023,7 +1020,7 @@ func score_value() -> float:
 	return TOTAL_SCORE * float(score_units) / denominator + float(int(counts.get("Exact+", 0)))
 
 
-## 区间判定结算：每个判定点与单键同权
+## 判定点结算：每个判定点与单键同权
 ## 并立即弹出飘字
 func add_interval_score(verdict: String, position: Vector3 = Vector3.ZERO) -> void:
 	if counts.has(verdict):
@@ -1053,10 +1050,11 @@ func show_judgement_popup(judgement: String, position: Vector3) -> void:
 			display_color = Color.LEMON_CHIFFON
 	add_child(judgement_instance)
 	judgement_instance.show_judgement(judgement, display_color)
-## 单键命中判定。press_time 留空 = 用当前精确歌曲时间
+## 单键命中判定。
 ## 把本帧收到的键盘按下事件派发给"范围内最近的、还没判定过、也还没接收过其它事件的
-## 单键 / 长按开头"。一次按下只由一个物件消费
-## 物件收到后由自己的判定器给档位。
+## 单键 / 长按开头"。一次按下只由一个物件消费；物件收到后由自己的判定器给档位。
+## 派发窗口与原版一致：diff = 音符时间 − 按下时间 ∈ [−100ms, +150ms]
+## （更早的按下不消费判定点，会留给后面的输入）。
 func _dispatch_presses() -> void:
 	if _pending_presses.is_empty():
 		return
@@ -1064,7 +1062,7 @@ func _dispatch_presses() -> void:
 		var press_time: float = press[0]
 		var track: int = press[1]
 		var best = null
-		var best_diff: float = TapJudge.WINDOW
+		var best_diff: float = INF
 		for i in get_child_count():
 			var node := get_child(i)
 			if not node.has_method("on_press"):
@@ -1074,7 +1072,10 @@ func _dispatch_presses() -> void:
 				continue
 			if not node.covers_lane(track):
 				continue
-			var diff: float = absf(node.press_target_time() - press_time)
+			var diff: float = node.press_target_time() - press_time
+			if not TapJudge.in_press_window(diff):
+				continue
+			diff = absf(diff)
 			if diff < best_diff:
 				best_diff = diff
 				best = node

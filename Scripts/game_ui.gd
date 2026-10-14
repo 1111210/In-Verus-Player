@@ -213,6 +213,11 @@ func _build_start_panel() -> void:
 	_start_button.pressed.connect(func(): start_pressed.emit(delay_ms(), speed_multiplier()))
 	box.add_child(_start_button)
 
+	var quit_button := Button.new()
+	quit_button.text = "退出游戏"
+	quit_button.pressed.connect(func(): get_tree().quit())
+	box.add_child(quit_button)
+
 	_hint_label = Label.new()
 	_hint_label.text = ""
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
