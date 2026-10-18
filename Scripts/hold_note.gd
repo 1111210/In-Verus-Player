@@ -20,6 +20,7 @@ extends Node3D
 
 # 头部方块在 z 方向的厚度
 const HEAD_DEPTH := 0.25
+const DRAW_ORDER := preload("res://Scripts/draw_order.gd")
 
 # 轨道范围；track = lane_start
 var lane_start: int = 0
@@ -45,6 +46,8 @@ var _plane_y: float = 0.0
 var _clip_materials: Array[ShaderMaterial] = []
 # 已经写进材质的近端裁剪阈值
 var _clip_near_z: float = -INF
+# 同图层、同轨道跨度内的持续时间顺序
+var _duration_order := Vector2i.ZERO
 # 隔帧计算的相位
 var _view_phase: int = 0
 @onready var _piece_body_single: MeshInstance3D = $PieceBodySingle
@@ -72,6 +75,8 @@ func _ready() -> void:
 	# 绘制顺序与编辑器一致：多轨长按在下、单轨长按在上；同层里跨的轨道越多越先画
 	var layer: int = game.LAYER_SINGLE_HOLD if lane_start == lane_end else game.LAYER_MULTI_HOLD
 	var priority: int = game.layer_priority(layer, lane_end - lane_start + 1)
+	_duration_order = DRAW_ORDER.hold_duration_order(
+		game.chart_info, absi(lane_end - lane_start) + 1, tail_time - head_time)
 	var copies: Dictionary = {}
 	for piece in [_piece_body_single, _piece_body_middle, _piece_body_edge_left,
 			_piece_body_edge_right, _piece_head_single, _piece_head_middle,
@@ -186,6 +191,12 @@ func setup_lane() -> void:
 ## 复制身体 / 头部分片并摆到该轨道位置
 func _add_piece(game, body_piece: MeshInstance3D, head_piece: MeshInstance3D,
 		body_xf: Transform3D, head_xf: Transform3D) -> void:
+	# render_priority 已决定图层与轨道跨度；这里只补同跨度的持续时间顺序。
+	# 偏移小于一个优先级档位，不会越过相邻图层或相邻跨度。
+	var duration_shift := Vector3(
+		0.0, DRAW_ORDER.hold_duration_y_offset(_duration_order), 0.0)
+	body_xf.origin += duration_shift
+	head_xf.origin += duration_shift
 	var body := body_piece.duplicate() as MeshInstance3D
 	body.name = "Body"
 	body.visible = true
