@@ -27,6 +27,8 @@ const JUDGEMENT_DISPLAY_SCENE = preload("res://Scenes/judgement_display.tscn")
 const HOLD_INTERVAL_BEATS = 0.5
 # 进入游戏后先跑这么久的预备时间
 const LEAD_IN_SECONDS = 3.0
+# 返回游戏前的固定倒计时
+const PAUSE_COUNTDOWN_SECONDS := 3.0
 # 空域 / 禁区判定带的横向余量（归一化 0..1）—— 原版 `_VD._LEA = 0.02f`。
 # 空域把判定带向外扩这么多，禁区则向内缩同样多（"与空域恰好相反"）。
 const SKY_MARGIN_NORM := 0.02
@@ -67,10 +69,10 @@ func layer_priority(layer: int, lane_span: int = 0) -> int:
 	return layer * LAYER_PRIORITY_STRIDE + span_term
 
 # --- 运行状态 ---
-enum Mode { MENU, PLAYING, RESULT }
+enum Mode { MENU, PLAYING, PAUSED, RESULT }
 var mode: int = Mode.MENU
-# 音频延迟：系统从"执行播放"到"听到声音"的延迟，判定时钟整体提前这么多
-var audio_delay_ms: float = 0.0
+# 谱面延迟：正数让谱面落后音频，负数让音频落后谱面
+var chart_delay_ms: float = 0.0
 # 基本流速倍率：1.0 = 默认速度；数值越大，物件从轨道尽头到判定线的时间越短
 var speed_multiplier: float = 1.0
 # 当前这一局使用的谱面
@@ -87,6 +89,8 @@ var _silent_clock: bool = false
 # 音频时钟的两帧状态：用来发现"播放位置不动了"
 var _audio_clock: float = -1.0
 var _audio_stall: float = 0.0
+# 负谱面延迟时，音频正式播放前需要等待的秒数
+var _audio_start_delay_remaining: float = 0.0
 # 歌曲是否自然播放完毕；无音频的谱面由 _silent_clock 视为歌曲侧已完成
 var _song_finished: bool = false
 
@@ -130,6 +134,7 @@ var _spawner: ChartObjectSpawner = null
 
 func _ready():
 	_spawner = ChartObjectSpawner.new(self)
+	music_player.process_mode = Node.PROCESS_MODE_ALWAYS
 	track_keys = []
 	for i in TrackGeometry.LANE_COUNT:
 		track_keys.append(StateTimeline.new())
@@ -150,6 +155,9 @@ func _ready():
 	ui.start_pressed.connect(_on_start_pressed)
 	ui.retry_pressed.connect(_on_retry_pressed)
 	ui.menu_pressed.connect(_on_menu_pressed)
+	ui.pause_requested.connect(_pause_game)
+	ui.resume_requested.connect(_on_resume_requested)
+	ui.resume_countdown_finished.connect(_on_resume_countdown_finished)
 	ui.show_menu()
 	ui.set_hint("")
 	music_player.stop()
@@ -183,8 +191,8 @@ func _on_chart_selected(path: String) -> void:
 		ui.set_hint("提示：" + loader.last_error)
 
 
-func _on_start_pressed(delay_ms: float, speed: float) -> void:
-	audio_delay_ms = clampf(delay_ms, -5000.0, 5000.0)
+func _on_start_pressed(new_chart_delay_ms: float, speed: float) -> void:
+	chart_delay_ms = clampf(new_chart_delay_ms, -5000.0, 5000.0)
 	speed_multiplier = maxf(0.05, speed)
 	if _pending_chart.is_empty():
 		ui.set_hint("还没有选择谱面。")
@@ -200,6 +208,8 @@ func _on_retry_pressed() -> void:
 func _on_menu_pressed() -> void:
 	mode = Mode.MENU
 	is_playing = false
+	_audio_start_delay_remaining = 0.0
+	music_player.stream_paused = false
 	music_player.stop()
 	ui.show_menu()
 	score_display.hide_hud()
@@ -242,19 +252,29 @@ func _start_run() -> void:
 	score_display.reset()
 	chart_note_count = int(chart_info.get("note_count", 0))
 	# 音频：按谱面记录的音频文件加载；谱面没带音频就用静默时钟
+	music_player.stream_paused = false
 	var stream := _load_audio(str(chart_info.get("audio_path", "")))
 	music_player.stream = stream
 	_silent_clock = stream == null
 	_song_finished = _silent_clock
+	_audio_start_delay_remaining = 0.0
+	_audio_clock = -1.0
+	_audio_stall = 0.0
 	var lead_in: float = _first_note_time - LEAD_IN_SECONDS
+	var delay_sec := chart_delay_ms / 1000.0
 	if _silent_clock:
-		song_position_sec = lead_in
+		song_position_sec = lead_in - maxf(0.0, delay_sec)
 	else:
-		_audio_clock = -1.0
-		_audio_stall = 0.0
+		var audio_start := maxf(0.0, lead_in)
 		music_player.play()
-		music_player.seek(maxf(0.0, lead_in + audio_delay_ms / 1000.0))
-		song_position_sec = music_player.get_playback_position() - audio_delay_ms / 1000.0
+		music_player.seek(audio_start)
+		if delay_sec < 0.0:
+			_audio_start_delay_remaining = maxf(
+				0.0, audio_start - delay_sec - lead_in)
+			music_player.stream_paused = true
+			song_position_sec = lead_in
+		else:
+			song_position_sec = audio_start - delay_sec
 	# 时钟起点定好之后立刻锚定：第一帧的输入事件也要拿到正确的精确时间
 	_anchor_clock()
 	is_playing = true
@@ -273,12 +293,49 @@ func is_autoplay() -> bool:
 	return autoplay
 
 
+func is_paused() -> bool:
+	return mode == Mode.PAUSED
+
+
+func _pause_game() -> void:
+	if mode != Mode.PLAYING or not is_playing:
+		return
+	mode = Mode.PAUSED
+	_audio_start_delay_remaining = 0.0
+	music_player.stream_paused = true
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	ui.show_pause()
+	get_tree().paused = true
+
+
+func _on_resume_requested() -> void:
+	if mode != Mode.PAUSED or ui.is_resume_counting_down():
+		return
+	ui.start_resume_countdown(PAUSE_COUNTDOWN_SECONDS)
+
+
+func _on_resume_countdown_finished() -> void:
+	if mode != Mode.PAUSED:
+		return
+	_audio_start_delay_remaining = 0.0
+	music_player.stream_paused = false
+	_audio_clock = -1.0
+	_audio_stall = 0.0
+	mode = Mode.PLAYING
+	get_tree().paused = false
+	_anchor_clock()
+	ui.show_playing()
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE if autoplay else Input.MOUSE_MODE_CAPTURED)
+
+
 func _on_music_finished() -> void:
 	_song_finished = true
 
 
 func _finish_run() -> void:
 	is_playing = false
+	_audio_start_delay_remaining = 0.0
+	music_player.stream_paused = false
 	music_player.stop()
 	mode = Mode.RESULT
 	_clear_track_lights()
@@ -438,18 +495,26 @@ func _load_audio(path: String) -> AudioStream:
 	return null
 
 func _process(delta):
-	# 每帧开头先销毁上一帧判定完成、登记待销毁的物件
-	_flush_destroy_queue()
 	if mode != Mode.PLAYING or not is_playing:
 		return
+	# 每帧开头先销毁上一帧判定完成、登记待销毁的物件
+	_flush_destroy_queue()
 	
-	# 判定时钟 = 音频播放位置 − 音频延迟：
-	# 系统延迟越大，玩家听到的时间越晚，时钟就相应提前，判定才对得上听感。
+	# 谱面时间 = 音频播放位置 − 谱面延迟。
+	# 音频延后启动期间，谱面先按 delta 推进。
 	# 音频结束后，时钟按 delta 继续推进 ——
 	# 否则谱面比音频长时时钟会卡住，永远跑不到谱面结尾、进不了结算。
-	var follow_audio := not _silent_clock
+	var waiting_for_audio := _audio_start_delay_remaining > 0.0
+	if waiting_for_audio:
+		_audio_start_delay_remaining = maxf(
+			0.0, _audio_start_delay_remaining - delta)
+		if _audio_start_delay_remaining <= 0.0:
+			music_player.stream_paused = false
+			_audio_clock = -1.0
+			_audio_stall = 0.0
+	var follow_audio := not _silent_clock and not waiting_for_audio
 	if follow_audio:
-		var playback: float = music_player.get_playback_position() - audio_delay_ms / 1000.0
+		var playback: float = music_player.get_playback_position() - chart_delay_ms / 1000.0
 		# 只在"音频确实在走、且没往回跳"时跟随它；否则视为音频已结束
 		if music_player.playing and playback + 0.05 >= song_position_sec:
 			if playback > _audio_clock + 1e-4:
@@ -464,7 +529,7 @@ func _process(delta):
 				song_position_sec = playback
 		else:
 			follow_audio = false
-	if not follow_audio:
+	if _silent_clock or waiting_for_audio or not follow_audio:
 		song_position_sec += delta
 	# 时钟已定：锚定精确时间，本帧内派发的输入事件用它打时间戳
 	_anchor_clock()
@@ -692,6 +757,8 @@ func song_time_now() -> float:
 
 
 func _input(event):
+	if mode != Mode.PLAYING or not is_playing:
+		return
 	if autoplay:
 		return                       # 自动播放忽略一切输入
 	# 检查所有轨道的输入
@@ -880,18 +947,3 @@ func _dispatch_presses() -> void:
 		if best != null:
 			best.on_press(press_time, track)
 	_pending_presses.clear()
-
-
-func _unhandled_input(event):
-	if autoplay:
-		return
-	# "ui_cancel" 在 Godot 中默认绑定到了 Escape 键
-	if event.is_action_pressed("ui_cancel"):
-		# 检查当前鼠标是什么模式
-		if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
-			# 如果是锁定模式，就把它改回可见模式
-			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-		elif Input.get_mouse_mode() == Input.MOUSE_MODE_VISIBLE and mode == Mode.PLAYING:
-			# 如果是可见模式，就再把它锁定回去
-			# 这在测试时很方便，可以随时锁定/解锁鼠标
-			Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)

@@ -5,9 +5,12 @@ extends CanvasLayer
 ## 逻辑通过信号交给 GameMain，UI 自己不知道谱面怎么打。
 
 signal chart_selected(path: String)
-signal start_pressed(delay_ms: float, speed: float)
+signal start_pressed(chart_delay_ms: float, speed: float)
 signal retry_pressed()
 signal menu_pressed()
+signal pause_requested()
+signal resume_requested()
+signal resume_countdown_finished()
 
 const PANEL_WIDTH := 560.0
 # 结算界面里判定数量的显示顺序
@@ -15,8 +18,9 @@ const COUNT_ORDER := ["Exact+", "Exact", "Near", "Break"]
 
 var _root: Control
 var _start_panel: PanelContainer
+var _pause_panel: PanelContainer
 var _result_panel: PanelContainer
-var _delay_input: SpinBox
+var _chart_delay_input: SpinBox
 var _speed_input: SpinBox
 var _autoplay_check: CheckBox
 var _start_button: Button
@@ -26,33 +30,83 @@ var _result_meta: Label
 # 每种判定各一行
 var _result_rows: Dictionary = {}
 var _file_dialog: FileDialog
+var _pause_countdown_label: Label
+var _pause_resume_button: Button
+var _pause_retry_button: Button
+var _pause_menu_button: Button
+var _resume_countdown_remaining: float = 0.0
+var _resume_countdown_active: bool = false
 
 func _ready() -> void:
 	layer = 10
 	_build_root()
 	_build_start_panel()
+	_build_pause_panel()
 	_build_result_panel()
 	_build_file_dialog()
 	show_menu()
 
 
+func _process(delta: float) -> void:
+	if not _resume_countdown_active:
+		return
+	_resume_countdown_remaining = maxf(0.0, _resume_countdown_remaining - delta)
+	if _resume_countdown_remaining <= 0.0:
+		_finish_resume_countdown()
+		return
+	_update_resume_countdown_label()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel") and not _pause_panel.visible:
+		pause_requested.emit()
+
+
 # ------------------------------------------------------------------ 对外
 func show_menu() -> void:
+	_cancel_resume_countdown()
 	_root.visible = true
 	_start_panel.visible = true
+	_pause_panel.visible = false
 	_result_panel.visible = false
 
 
 func show_playing() -> void:
+	_cancel_resume_countdown()
 	_root.visible = false
 	_start_panel.visible = false
+	_pause_panel.visible = false
 	_result_panel.visible = false
+
+
+func show_pause() -> void:
+	_cancel_resume_countdown()
+	_root.visible = true
+	_start_panel.visible = false
+	_pause_panel.visible = true
+	_result_panel.visible = false
+	_pause_countdown_label.text = "游戏已暂停"
+
+
+func start_resume_countdown(duration_sec: float) -> void:
+	_resume_countdown_remaining = maxf(0.0, duration_sec)
+	_resume_countdown_active = true
+	_set_pause_buttons_disabled(true)
+	_update_resume_countdown_label()
+	if _resume_countdown_remaining <= 0.0:
+		_finish_resume_countdown()
+
+
+func is_resume_counting_down() -> bool:
+	return _resume_countdown_active
 
 
 func show_result(score: int, counts: Dictionary, note_count: int,
 		autoplay: bool = false, judge_points: int = 0) -> void:
+	_cancel_resume_countdown()
 	_root.visible = true
 	_start_panel.visible = false
+	_pause_panel.visible = false
 	_result_panel.visible = true
 	# 自动播放时仅 Exact+ 显示实际数量，其余判定显示 autoplay。
 	_result_score.text = "分数  %d" % score
@@ -78,8 +132,8 @@ func set_hint(text: String) -> void:
 	_hint_label.text = text
 
 
-func delay_ms() -> float:
-	return float(_delay_input.value)
+func chart_delay_ms() -> float:
+	return float(_chart_delay_input.value)
 
 
 func speed_multiplier() -> float:
@@ -156,13 +210,13 @@ func _build_start_panel() -> void:
 	choose.pressed.connect(func(): _file_dialog.popup_centered())
 	_row(box, "谱面", choose)
 
-	_delay_input = SpinBox.new()
-	_delay_input.min_value = -5000
-	_delay_input.max_value = 5000
-	_delay_input.step = 10
-	_delay_input.value = 0
-	_delay_input.suffix = " ms"
-	_row(box, "音频延迟", _delay_input)
+	_chart_delay_input = SpinBox.new()
+	_chart_delay_input.min_value = -5000
+	_chart_delay_input.max_value = 5000
+	_chart_delay_input.step = 10
+	_chart_delay_input.value = 0
+	_chart_delay_input.suffix = " ms"
+	_row(box, "谱面延迟", _chart_delay_input)
 
 	_speed_input = SpinBox.new()
 	_speed_input.min_value = 0.1
@@ -179,7 +233,8 @@ func _build_start_panel() -> void:
 	_start_button = Button.new()
 	_start_button.text = "开始游戏"
 	_start_button.disabled = true
-	_start_button.pressed.connect(func(): start_pressed.emit(delay_ms(), speed_multiplier()))
+	_start_button.pressed.connect(
+		func(): start_pressed.emit(chart_delay_ms(), speed_multiplier()))
 	box.add_child(_start_button)
 
 	var quit_button := Button.new()
@@ -192,6 +247,29 @@ func _build_start_panel() -> void:
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint_label.add_theme_font_size_override("font_size", 12)
 	box.add_child(_hint_label)
+
+
+func _build_pause_panel() -> void:
+	var box := _make_panel("PausePanel")
+	_pause_panel = box.get_parent().get_parent() as PanelContainer
+	box.add_child(_title("已暂停", 40))
+	_pause_countdown_label = _title("游戏已暂停", 18)
+	box.add_child(_pause_countdown_label)
+
+	_pause_resume_button = Button.new()
+	_pause_resume_button.text = "返回"
+	_pause_resume_button.pressed.connect(func(): resume_requested.emit())
+	box.add_child(_pause_resume_button)
+
+	_pause_retry_button = Button.new()
+	_pause_retry_button.text = "重试"
+	_pause_retry_button.pressed.connect(func(): retry_pressed.emit())
+	box.add_child(_pause_retry_button)
+
+	_pause_menu_button = Button.new()
+	_pause_menu_button.text = "返回主菜单"
+	_pause_menu_button.pressed.connect(func(): menu_pressed.emit())
+	box.add_child(_pause_menu_button)
 
 
 func _build_result_panel() -> void:
@@ -227,6 +305,30 @@ func _build_result_panel() -> void:
 	buttons.add_child(retry)
 	buttons.add_child(back)
 	box.add_child(buttons)
+
+
+func _update_resume_countdown_label() -> void:
+	_pause_countdown_label.text = "%.2f 秒后继续" % _resume_countdown_remaining
+
+
+func _finish_resume_countdown() -> void:
+	_resume_countdown_active = false
+	_resume_countdown_remaining = 0.0
+	_set_pause_buttons_disabled(false)
+	resume_countdown_finished.emit()
+
+
+func _cancel_resume_countdown() -> void:
+	_resume_countdown_active = false
+	_resume_countdown_remaining = 0.0
+	if _pause_retry_button != null:
+		_set_pause_buttons_disabled(false)
+
+
+func _set_pause_buttons_disabled(disabled: bool) -> void:
+	_pause_resume_button.disabled = disabled
+	_pause_retry_button.disabled = disabled
+	_pause_menu_button.disabled = disabled
 
 
 func _build_file_dialog() -> void:
