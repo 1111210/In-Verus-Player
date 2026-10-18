@@ -7,7 +7,6 @@
 [ext_resource type="Material" path="res://Textures/track_highlight.tres" id="4_highlight"]
 [ext_resource type="Script" uid="uid://c7jxwjv8m1aih" path="res://Scripts/score_display.gd" id="6_blpvf"]
 [ext_resource type="PackedScene" uid="uid://bg67a4jkycqkk" path="res://Scenes/sky_cursor.tscn" id="7_12ds4"]
-[ext_resource type="Script" uid="uid://cb6ok5i7tsmcd" path="res://Scripts/time_display.gd" id="8_ikmlx"]
 [ext_resource type="Script" uid="uid://gtgfrwhi2rul" path="res://Scripts/game_ui.gd" id="9_gameui"]
 
 [sub_resource type="Environment" id="Environment_7ldut"]
@@ -148,10 +147,3 @@ script = ExtResource("6_blpvf")
 
 [node name="SkyCursor" parent="." unique_id=495614101 instance=ExtResource("7_12ds4")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.675, 0)
-
-[node name="TimeDisplay" type="Label3D" parent="." unique_id=1315287822]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2974324, 1.0551133, -0.1547594)
-visible = false
-pixel_size = 0.0075
-text = "1111111111"
-script = ExtResource("8_ikmlx")

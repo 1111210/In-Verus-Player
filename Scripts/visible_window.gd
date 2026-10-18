@@ -3,9 +3,10 @@ extends RefCounted
 
 ## 预先算出物件的**激活时刻**：从这一刻起它才需要参与逐帧循环。
 ##
-## 激活之后物件一直处理到自己判定完成、由主程序销毁（见 GameMain.mark_for_destroy）——
-## 这里**不再有"活跃窗口结束"的概念**：时钟被卡顿拉跳时，"窗口结束就 set_process(false)"
-## 会让物件永远停在画面上，既不更新也不再判定、更不会消失。
+## 激活之后物件持续处理，直到判定完成并由主程序销毁（见 GameMain.mark_for_destroy）。
+## 活跃窗口只负责启动逐帧处理，没有独立的结束开关。
+## 若在窗口结束时调用 set_process(false)，卡顿拉跳时钟会让物件停在画面上，
+## 既不更新也不判定，更不会消失。
 ##
 ## 持续型物件的做法：
 ##  1. 取一组**采样时刻**：物件两端**加上持续时间内速度组的每一次
@@ -14,7 +15,7 @@ extends RefCounted
 ##
 ##  3. 取这些区间的**并集**，再并入"判定本身要跑的那一段"，最后留一点余量。
 ## z(now, t) = NOTE_SPAWN_Z · ∫_now^t v / span_ms，对 now 是分段 affine 的
-## 所以每个采样点的可见区间是精确解出来的，不是逐帧采样估计。
+## 因此每个采样点的可见区间由分段线性轨迹精确求得。
 ##
 ## 返回并集的**外包围**—— 对象只有一个
 ## set_process 开关，中间的空隙照样会处理，代价只是空隙里多跑几帧。
@@ -129,14 +130,6 @@ static func _above(u: float, v: float, z_u: float, z_v: float, thr: float) -> Ve
 	if z_u > thr:
 		return Vector2(u, t)
 	return Vector2(t, v)
-
-
-static func _intersect(a: Vector2, b: Vector2) -> Vector2:
-	if a.x > a.y or b.x > b.y:
-		return EMPTY
-	var lo: float = maxf(a.x, b.x)
-	var hi: float = minf(a.y, b.y)
-	return Vector2(lo, hi) if lo <= hi else EMPTY
 
 
 ## [u, v] 扣掉 cut，返回剩下的区间列表

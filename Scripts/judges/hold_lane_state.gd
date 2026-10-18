@@ -77,7 +77,7 @@ func best_error_ms(dt_ms: float, now: float) -> float:
 				continue
 			var delta_ms := (now - last) * 1000.0
 			candidate = dt_ms + delta_ms
-			# 原版比较的是 |dt| + 已离开时长，而不是 |candidate|
+			# 原版使用 |dt| + 已离开时长作为候选键
 			key = absf(dt_ms) + delta_ms
 		if key < best_key:
 			best_key = key

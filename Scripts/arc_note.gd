@@ -13,7 +13,7 @@ extends Node3D
 ## 本类负责画面（位置、可见性、配色）、把鼠标进/出判定带写进时间线，并每帧推进判定。
 ##
 ## 禁区物件直接继承本类：判定完全一致，只是把"保持"取反
-## （判定带向内缩 0.02，与空域恰好相反）并换成红色系的贴图与配色。
+## （判定带向内缩 0.02，与空域恰好相反），并使用红色系贴图与配色。
 
 const CLIP_SHADER: Shader = preload("res://Scripts/clip_behind_line.gdshader")
 
@@ -55,7 +55,7 @@ func _ready():
 	var game = get_parent()
 	_view_phase = game.view_phase()
 	# 激活时刻按两端判定时刻算
-	game.schedule_activation(self, start_time, end_time, game.SKY_PLANE_Y)
+	game.schedule_activation(self, start_time, end_time, TrackGeometry.SKY_PLANE_Y)
 	# 材质只建一次：重建网格时不会丢掉当前的高亮颜色状态。
 	# 着色器里丢掉世界 z > 0 的片元 = 只画"还没判到"的那一段：
 	# 判定线之后的部分不显示，也不需要每帧重建网格。
@@ -96,7 +96,7 @@ func _process(_delta):
 		# 两端更靠近/更远离判定线，必须一起算，否则会被误判成不可见
 		var z_range: Vector2 = game.z_range_of_samples(maxf(current_time, start_time),
 			end_time, speed_group)
-		visible = game.in_view(z_range.x, z_range.y, game.SKY_PLANE_Y)
+		visible = game.in_view(z_range.x, z_range.y, TrackGeometry.SKY_PLANE_Y)
 	if visible:
 		_update_clip(game, current_time)
 
@@ -104,7 +104,7 @@ func _process(_delta):
 	var cursor_x: float = game.sky_cursor.position.x
 	var inside := judge.is_inside(cursor_x, current_time)
 	for entry in judge.step(current_time, _state):
-		game.add_interval_score(entry[1], _popup_position(int(entry[0])))
+		game.apply_judgement(entry[1], _popup_position(int(entry[0])))
 	if game.is_autoplay():
 		change_mesh_color(color_safe)        # 自动播放恒为"安全"配色
 	elif current_time < start_time:
@@ -118,7 +118,7 @@ func _process(_delta):
 	if not _finished and current_time >= end_time:
 		_finished = true
 		for entry in judge.finish(current_time, _state):
-			game.add_interval_score(entry[1], _popup_position(int(entry[0])))
+			game.apply_judgement(entry[1], _popup_position(int(entry[0])))
 		game.mark_for_destroy(self)
 		return
 
@@ -131,9 +131,8 @@ func band_margin_sign() -> float:
 
 ## 判定点的飘字位置：该判定点时刻的判定带在空域判定线上的中点
 func _popup_position(index: int) -> Vector3:
-	var game = get_parent()
 	var band := judge.judge_band(float(judge.ticks[index]))
-	return Vector3((band.x + band.y) * 0.5, game.SKY_PLANE_Y, 0.0)
+	return Vector3((band.x + band.y) * 0.5, TrackGeometry.SKY_PLANE_Y, 0.0)
 
 
 ## ------------------------------------------------------------------ 判定器接口
@@ -166,7 +165,7 @@ func _approach_color(inside: bool) -> Color:
 
 
 # 采样时刻 = 关键点+ 流速段边界。
-# 两类折点之间轨迹是严格直线，所以这样构建的飘带是**精确**的，不是近似采样。
+# 两类折点之间轨迹是严格直线，因此构建出的飘带保持**精确**几何。
 # 起始/结束两条边一定在列表里。
 func _sample_times() -> PackedFloat64Array:
 	var times := PackedFloat64Array()
@@ -260,7 +259,7 @@ func change_mesh_color(color):
 ## 近端裁剪：把"画面下边界所在的 z"写进材质，画面下边界之外的片元直接丢弃。
 ## 飘带只有一种平面，窗口尺寸变化时值才会变，所以只在真的变了时写。
 func _update_near_clip(game) -> void:
-	var near_z: float = game.near_clip_z(game.SKY_PLANE_Y)
+	var near_z: float = game.near_clip_z(TrackGeometry.SKY_PLANE_Y)
 	if absf(near_z - _clip_near_z) < 0.0005:
 		return
 	_clip_near_z = near_z

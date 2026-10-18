@@ -109,8 +109,3 @@ static func bucket(tier: int) -> String:
 		MISS:
 			return "Break"
 	return ""
-
-
-## 档位高低（用于把"更好的一档"挑出来）
-static func rank(tier: int) -> int:
-	return tier

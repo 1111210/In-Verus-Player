@@ -4,8 +4,8 @@ extends RefCounted
 ## 空域「连崩」状态机 —— **每个空域/禁区物件各自持有一份**，由**手指位置**驱动。
 ##
 ## 常量与状态量与原版 `_E._Ae` / `_VD._oz` 一致（安全时长上限 300ms、离带 2 倍速消耗、
-## 断连后 500ms 强制 Miss），但驱动方式不再照搬反编译里的内部标志（`_sfA`/`_SfA`）——
-## 那部分反编译可能有误。这里的规则是：
+## 断连后 500ms 强制 Miss）。状态由显式规则和手指位置推进，
+## 反编译内部标志（`_sfA`/`_SfA`）不参与驱动。规则如下：
 ##   * 手指在判定带内   -> 安全时长按 1 倍速回到上限；
 ##   * 手指离开判定带   -> 按 2 倍速消耗（≈150ms 宽限）；
 ##   * 安全时长耗尽     -> 断连 + 进入 500ms 强制 Miss 期（期内到期的判定点一律 Break）；
@@ -38,11 +38,6 @@ func reset(start_time: float) -> void:
 
 func is_forced() -> bool:
 	return forced_miss_duration > 0.0
-
-
-## 当前是否具备成活/恢复的条件（安全时长还有 + 不在强制期）
-func can_revive() -> bool:
-	return safe_duration > 0.0 and forced_miss_duration <= 0.0
 
 
 ## 推进一小段 dt：在带内回血、离带 2 倍速消耗。

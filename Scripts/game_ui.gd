@@ -23,15 +23,9 @@ var _start_button: Button
 var _hint_label: Label
 var _result_score: Label
 var _result_meta: Label
-# 结算最下面一行：把分数怎么来的摊开，方便对账
-var _result_footer: Label
 # 每种判定各一行
 var _result_rows: Dictionary = {}
 var _file_dialog: FileDialog
-
-var _chosen_path: String = ""
-var _has_chart: bool = false
-
 
 func _ready() -> void:
 	layer = 10
@@ -55,39 +49,27 @@ func show_playing() -> void:
 	_result_panel.visible = false
 
 
-func show_result(score: int, counts: Dictionary, note_count: int, autoplay: bool = false,
-		judge_points: int = 0, one_x: float = 0.0) -> void:
+func show_result(score: int, counts: Dictionary, note_count: int,
+		autoplay: bool = false, judge_points: int = 0) -> void:
 	_root.visible = true
 	_start_panel.visible = false
 	_result_panel.visible = true
-	# 分数照常显示；自动播放时每种判定数量都显示 autoplay
+	# 自动播放时仅 Exact+ 显示实际数量，其余判定显示 autoplay。
 	_result_score.text = "分数  %d" % score
-	# 「物件」是谱面里的物件个数；「判定点」才是各档判定数量的合计，
-	# 也是一倍得分的分母
+	# 「物件」是谱面里的物件个数；「判定点」是各档判定的总数。
 	_result_meta.text = "物件 %d ・ 判定点 %d" % [note_count, judge_points]
-	var counted_total := 0
 	for verdict in COUNT_ORDER:
 		var label: Label = _result_rows.get(verdict)
 		if label == null:
 			continue
-		counted_total += int(counts.get(verdict, 0))
-		if autoplay:
+		if autoplay and verdict != "Exact+":
 			label.text = "%s：autoplay" % verdict
 		else:
 			label.text = "%s：%d" % [verdict, int(counts.get(verdict, 0))]
-	# 对账用的一行：各档合计、一倍得分、Exact+ 附加分
-	var bonus := int(counts.get("Exact+", 0))
-	if autoplay:
-		_result_footer.text = "判定点 %d ・ 1 倍分 %.2f ・ 附加分 +%d" % [
-			judge_points, one_x, bonus]
-	else:
-		_result_footer.text = "合计 %d ・ 1 倍分 %.2f ・ Exact+ 附加分 +%d" % [
-			counted_total, one_x, bonus]
 
 
 ## 选好谱面后由 GameMain 回填状态
 func set_chart_info(text: String, ok: bool) -> void:
-	_has_chart = ok
 	_start_button.disabled = not ok
 	print("[谱面] ", text)
 
@@ -110,19 +92,6 @@ func autoplay_enabled() -> bool:
 
 func set_autoplay(enabled: bool) -> void:
 	_autoplay_check.button_pressed = enabled
-
-
-## 结算界面上显示的文本
-func result_text() -> String:
-	var parts := PackedStringArray()
-	parts.append(_result_score.text)
-	parts.append(_result_meta.text)
-	for verdict in COUNT_ORDER:
-		var label: Label = _result_rows.get(verdict)
-		if label != null:
-			parts.append(label.text)
-	parts.append(_result_footer.text)
-	return "\n".join(parts)
 
 
 # ------------------------------------------------------------------ 搭建
@@ -246,12 +215,6 @@ func _build_result_panel() -> void:
 		_result_rows[verdict] = label
 	box.add_child(counts_box)
 
-	_result_footer = Label.new()
-	_result_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_result_footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_result_footer.add_theme_font_size_override("font_size", 12)
-	box.add_child(_result_footer)
-
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 12)
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -273,13 +236,12 @@ func _build_file_dialog() -> void:
 	_file_dialog.filters = PackedStringArray(["*.json ; 谱面 JSON"])
 	_file_dialog.title = "选择谱面 JSON"
 	_file_dialog.current_dir = OS.get_user_data_dir()
-	# 用系统的文件选择器，而不是游戏内自绘的对话框
+	# 使用系统文件选择器
 	_file_dialog.use_native_dialog = true
 	_file_dialog.file_selected.connect(_on_file_selected)
 	add_child(_file_dialog)
 
 
 func _on_file_selected(path: String) -> void:
-	_chosen_path = path
 	_file_dialog.current_dir = path.get_base_dir()
 	chart_selected.emit(path)

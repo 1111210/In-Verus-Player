@@ -22,13 +22,14 @@ extends Node3D
 const HEAD_DEPTH := 0.25
 const DRAW_ORDER := preload("res://Scripts/draw_order.gd")
 
-# 轨道范围；track = lane_start
+# 轨道范围
 var lane_start: int = 0
 var lane_end: int = 0
-var track: int = 0
 var head_time: float = 0.0
 var tail_time: float = 0.0
 var speed_group: SpeedGroup = null
+## 同图层、同轨道跨度内的持续时间顺序；由 ChartObjectSpawner 预计算后写入。
+var duration_order := Vector2i.ZERO
 
 var judge: HoldJudge = null
 
@@ -46,8 +47,6 @@ var _plane_y: float = 0.0
 var _clip_materials: Array[ShaderMaterial] = []
 # 已经写进材质的近端裁剪阈值
 var _clip_near_z: float = -INF
-# 同图层、同轨道跨度内的持续时间顺序
-var _duration_order := Vector2i.ZERO
 # 隔帧计算的相位
 var _view_phase: int = 0
 @onready var _piece_body_single: MeshInstance3D = $PieceBodySingle
@@ -66,7 +65,7 @@ func _ready() -> void:
 	# 否则 spawn 时写进来的 z 会整体偏掉，长按会被推到轨道远端之外、什么都看不到。
 	position = Vector3.ZERO
 	_view_phase = game.view_phase()
-	_plane_y = game.ground_plane_y(lane_start, lane_end)
+	_plane_y = TrackGeometry.ground_plane_y(lane_start, lane_end)
 	# 长按的激活时刻用两端判定时刻
 	game.schedule_activation(self, head_time, tail_time, _plane_y)
 	# 分片材质来自场景，但每个实例各复制一份：着色器里的 far_z 是常量，
@@ -75,8 +74,6 @@ func _ready() -> void:
 	# 绘制顺序与编辑器一致：多轨长按在下、单轨长按在上；同层里跨的轨道越多越先画
 	var layer: int = game.LAYER_SINGLE_HOLD if lane_start == lane_end else game.LAYER_MULTI_HOLD
 	var priority: int = game.layer_priority(layer, lane_end - lane_start + 1)
-	_duration_order = DRAW_ORDER.hold_duration_order(
-		game.chart_info, absi(lane_end - lane_start) + 1, tail_time - head_time)
 	var copies: Dictionary = {}
 	for piece in [_piece_body_single, _piece_body_middle, _piece_body_edge_left,
 			_piece_body_edge_right, _piece_head_single, _piece_head_middle,
@@ -136,14 +133,14 @@ func on_press(press_time: float, _track: int) -> void:
 	if judge == null or _finished:
 		return
 	for entry in judge.on_press(press_time):
-		get_parent().add_interval_score(entry[1], _popup_position())
+		get_parent().apply_judgement(entry[1], _popup_position())
 
 
 ## 长按的飘字位置：跨轨范围中心、地面判定线高度
 func _popup_position() -> Vector3:
-	var game = get_parent()
-	return Vector3(game.lane_center_x(lane_start, lane_end),
-		game.ground_plane_y(lane_start, lane_end) - game.NOTE_PLANE_PAD, 0.0)
+	return Vector3(TrackGeometry.lane_center_x(lane_start, lane_end),
+		TrackGeometry.ground_plane_y(lane_start, lane_end) - TrackGeometry.NOTE_PLANE_PAD,
+		0.0)
 
 
 func game_far_z() -> float:
@@ -164,11 +161,10 @@ func _update_near_clip(game) -> void:
 
 ## 轨道摆放：按轨道范围挑分片并复制到轨道位置上
 func setup_lane() -> void:
-	var game = get_parent()
 	if lane_start == lane_end:
-		_add_piece(game, _piece_body_single, _piece_head_single,
-			game.lane_transform(lane_start) * _piece_body_single.transform,
-			game.lane_transform(lane_start) * _piece_head_single.transform)
+		_add_piece(_piece_body_single, _piece_head_single,
+			TrackGeometry.lane_transform(lane_start) * _piece_body_single.transform,
+			TrackGeometry.lane_transform(lane_start) * _piece_head_single.transform)
 		return
 	for lane in range(lane_start, lane_end + 1):
 		var body: MeshInstance3D = _piece_body_middle
@@ -179,22 +175,22 @@ func setup_lane() -> void:
 		elif lane == lane_end:
 			body = _piece_body_edge_right
 			head = _piece_head_edge_right
-		var world: Vector2 = game.lane_span_world(lane_start, lane_end, lane)
-		var span: Vector2 = game.lane_local_span(lane, world.x, world.y)
-		var lane_xf: Transform3D = game.lane_transform(lane)
+		var world := TrackGeometry.lane_span_world(lane_start, lane_end, lane)
+		var span := TrackGeometry.lane_local_span(lane, world.x, world.y)
+		var lane_xf := TrackGeometry.lane_transform(lane)
 		# 身体与头部用同一段世界 x 区间
-		_add_piece(game, body, head,
-			lane_xf * game.lane_piece_transform(body, span.x, span.y),
-			lane_xf * game.lane_piece_transform(head, span.x, span.y))
+		_add_piece(body, head,
+			lane_xf * TrackGeometry.lane_piece_transform(body, span.x, span.y),
+			lane_xf * TrackGeometry.lane_piece_transform(head, span.x, span.y))
 
 
 ## 复制身体 / 头部分片并摆到该轨道位置
-func _add_piece(game, body_piece: MeshInstance3D, head_piece: MeshInstance3D,
+func _add_piece(body_piece: MeshInstance3D, head_piece: MeshInstance3D,
 		body_xf: Transform3D, head_xf: Transform3D) -> void:
 	# render_priority 已决定图层与轨道跨度；这里只补同跨度的持续时间顺序。
 	# 偏移小于一个优先级档位，不会越过相邻图层或相邻跨度。
 	var duration_shift := Vector3(
-		0.0, DRAW_ORDER.hold_duration_y_offset(_duration_order), 0.0)
+		0.0, DRAW_ORDER.hold_duration_y_offset(duration_order), 0.0)
 	body_xf.origin += duration_shift
 	head_xf.origin += duration_shift
 	var body := body_piece.duplicate() as MeshInstance3D
@@ -243,25 +239,25 @@ func _process(_delta: float) -> void:
 	# 自动播放：输入被忽略、没人会派发按键，开头点击直接按"正好命中"补一次
 	if game.is_autoplay() and not judge.head_judged and now >= head_time:
 		for entry in judge.on_press(head_time):
-			game.add_interval_score(entry[1], popup)
+			game.apply_judgement(entry[1], popup)
 	# 提前松手宽恕：音符已经开始、范围内没有任何轨道按住、还剩 >50ms 时标记一次
 	if now >= head_time and not _lanes.any_held(now) and (tail_time - now) * 1000.0 > 50.0:
 		judge.mark_early_release()
 	for entry in judge.step(now, _lanes):
-		game.add_interval_score(entry[1], popup)
+		game.apply_judgement(entry[1], popup)
 
 	# 长按结束：开头点击与全部 tick 都已落定 -> 收尾并回收
 	if not _finished and judge.is_finished():
 		_finished = true
 		for entry in judge.finish(now, _lanes):
-			game.add_interval_score(entry[1], popup)
+			game.apply_judgement(entry[1], popup)
 		game.mark_for_destroy(self)
 		return
 
 ## 每帧只叠加 z：身体沿 z 拉伸到头尾距离，头部贴在头部时刻。
 ##
-## 持续型物件按**时间**裁：时间已经过去的部分不显示 ——
-## 与编辑器演示视图一致。按时间裁而不是按世界 z 裁，反向流速下"时间还没到"
+## 持续型物件按**时间**裁剪：只显示尚未经过的区间，与编辑器演示视图一致。
+## 世界 z 只负责空间定位。反向流速下"时间还没到"
 ## 的一段落在判定线靠近镜头的一侧也能正常显示。
 func _update_pieces(game) -> void:
 	var now: float = game.song_position_sec
@@ -275,7 +271,7 @@ func _update_pieces(game) -> void:
 	var mid: float = (z_lo + z_hi) * 0.5
 	var body_z := Transform3D(Basis().scaled(Vector3(1.0, 1.0, length)), Vector3(0.0, 0.0, mid))
 	var head_z := Transform3D(Basis(), Vector3(0.0, 0.0, z_head + HEAD_DEPTH * 0.5))
-	# 头部方块也按时间裁：时间过去就不再显示
+	# 头部方块也按时间裁剪：头部时刻之后隐藏
 	var show_head: bool = now <= head_time
 	for entry in _pieces:
 		(entry[2] as MeshInstance3D).transform = (entry[0] as Transform3D) * body_z

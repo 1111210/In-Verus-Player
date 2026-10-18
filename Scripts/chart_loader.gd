@@ -56,7 +56,7 @@ func load_file(path: String) -> Dictionary:
 func parse(data: Dictionary, base_dir: String = "") -> Dictionary:
 	last_error = ""
 	# 编辑器导出的物件分两个数组：lanes与 mouse；
-	# 兼容旧写法 notes。
+	# 同时接受 notes 字段。
 	var notes: Array = []
 	for key in ["lanes", "mouse", "notes"]:
 		var part: Variant = data.get(key, [])
@@ -66,7 +66,7 @@ func parse(data: Dictionary, base_dir: String = "") -> Dictionary:
 		last_error = "谱面里没有物件（lanes / mouse 都是空的）"
 	var timing_data: Dictionary = data.get("timing", {})
 	var converter := _TimeConverter.new()
-	# 导出格式用 bpm_segments；旧写法是 segments
+	# 主字段为 bpm_segments，同时接受别名 segments。
 	var bpm_rows: Variant = timing_data.get("bpm_segments", timing_data.get("segments", []))
 	converter.setup(bpm_rows, float(timing_data.get("offset_ms", 0.0)))
 	if converter.broken:

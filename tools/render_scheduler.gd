@@ -3,8 +3,8 @@ extends Node
 
 ## 可选的「手动渲染循环 + 独立绘制节拍」调度器。
 ##
-## 默认（engine 模式）什么都不做：引擎自带渲染循环，行为与以前完全一致；只有显式
-## 传了 `--render-loop=manual|thread` 才接管绘制。目的是让**主循环（输入泵 + 判定）**
+## 默认（engine 模式）不接管绘制，使用引擎自带渲染循环；显式传入
+## `--render-loop=manual|thread` 时由本调度器接管绘制。目的是让**主循环（输入泵 + 判定）**
 ## 跑得比显示刷新率快：输入时间戳的量化误差从"一帧"降到"一次迭代"。
 ##
 ## 关于线程（本机 Godot 4.7.2 实测结论）：
@@ -18,10 +18,11 @@ extends Node
 ##    即"独立节拍器可以独立，提交这一帧必须在主线程"。
 ##
 ## 用法（必须加 `--disable-render-loop`，否则引擎自己也会画一遍；本调度器会在启动时
-## 自检，发现引擎仍在自动绘制就自动回退，避免双重绘制）：
+## 自检；发现引擎仍在自动绘制时切换到 engine 模式，避免双重绘制）：
 ##   Godot --disable-render-loop --disable-vsync --render-thread separate \
-##         --path <项目> -- --render-loop=manual --draw-fps=60 --logic-fps=1000
-##   （THREAD 模式把 manual 换成 thread；不传 `--render-loop` 就是 engine 模式）
+##         --path <项目> res://tools/render_scheduler_main.tscn \
+##         -- --render-loop=manual --draw-fps=60 --logic-fps=1000
+##   （THREAD 模式使用 `thread`；不传 `--render-loop` 时为 engine 模式）
 ##
 ## 统计（每 LOG_INTERVAL_SEC 秒打印一次，也可用 stats() 取）：
 ##   logic_hz / draw_hz / draw_ms_avg / draw_ms_max / draw_gap_ms_max /
@@ -69,7 +70,7 @@ var _last_log_usec: int = 0
 var _probe_phase: int = 0
 var _probe_phase_until_usec: int = 0
 ## 测量窗口开始时"引擎已出帧数"（Engine.get_frames_drawn()）——
-## 手动模式下这个计数必须**不再自己增长**，否则说明 --disable-render-loop 没生效。
+## 手动模式下这个计数必须**保持不增长**，否则说明 --disable-render-loop 没生效。
 var _probe_frames_at_start: int = -1
 
 # --- 工作线程（只做节拍）---
@@ -134,7 +135,7 @@ func _ready() -> void:
 	if DisplayServer.get_name() == "headless" and not allow_headless:
 		_fallback("headless 下没有真实绘制，手动渲染循环无意义")
 		return
-	# 记录原状，退出/回退时恢复
+	# 保存当前引擎设置，退出或切换模式时恢复
 	if not _restore_engine:
 		_original_max_fps = Engine.max_fps
 	_original_vsync = DisplayServer.window_get_vsync_mode()
@@ -156,7 +157,7 @@ func _process(_delta: float) -> void:
 		_maybe_log(now)
 		return
 	# 启动自检：先等引导画面出帧结束，再测一小段，看引擎是否还在自动出帧。
-	# 手动模式下 `Engine.get_frames_drawn()` 必须不再自己增长，否则说明
+	# 手动模式下 `Engine.get_frames_drawn()` 必须保持不增长，否则说明
 	# `--disable-render-loop` 没生效（这时再手动绘制就会重复出帧）。
 	if _probe_phase == 0:
 		if now < _probe_phase_until_usec:
@@ -259,7 +260,7 @@ func _reset_window(now: int) -> void:
 
 
 func _fallback(reason: String) -> void:
-	_warn("回退 engine 模式：%s" % reason)
+	_warn("切换到 engine 模式：%s" % reason)
 	if _restore_engine:
 		Engine.max_fps = _original_max_fps
 		DisplayServer.window_set_vsync_mode(_original_vsync)

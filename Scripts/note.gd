@@ -19,10 +19,9 @@ extends Node3D
 
 # 这个Note应该被击中的时间
 var target_time: float = 0.0
-# 轨道范围；track = lane_start，供旧代码/飘字位置使用
+# 轨道范围
 var lane_start: int = 1
 var lane_end: int = 1
-var track: int = 1
 # 所属速度组
 var speed_group: SpeedGroup = null
 # 是否已经被判定
@@ -51,7 +50,7 @@ func _ready() -> void:
 	judge = TapJudge.new()
 	judge.setup(target_time)
 	game.schedule_activation(self, target_time, target_time,
-		game.ground_plane_y(lane_start, lane_end))
+		TrackGeometry.ground_plane_y(lane_start, lane_end))
 
 
 # ------------------------------------------------------------------ 判定器接口
@@ -76,7 +75,7 @@ func on_press(press_time: float, track: int) -> void:
 		return
 	judged = true
 	var game = get_parent()
-	game.add_score(judge.verdict_for(press_time), _popup_position(game))
+	game.apply_judgement(judge.verdict_for(press_time), _popup_position())
 	game.mark_for_destroy(self)
 
 
@@ -92,10 +91,10 @@ func judgement_point_count() -> int:
 ## 轨道摆放。
 ## 本节点自身只承担 z，横向/倾斜都在复制出来的分片变换里。
 func setup_lane() -> void:
-	var game = get_parent()
 	if lane_start == lane_end:
 		# 单轨：保持模板原宽度，不做拉伸
-		_add_piece(_piece_single, game.lane_transform(lane_start) * _piece_single.transform)
+		_add_piece(_piece_single,
+			TrackGeometry.lane_transform(lane_start) * _piece_single.transform)
 		return
 	for lane in range(lane_start, lane_end + 1):
 		var template: MeshInstance3D = _piece_middle
@@ -103,10 +102,10 @@ func setup_lane() -> void:
 			template = _piece_edge_left
 		elif lane == lane_end:
 			template = _piece_edge_right
-		var world: Vector2 = game.lane_span_world(lane_start, lane_end, lane)
-		var span: Vector2 = game.lane_local_span(lane, world.x, world.y)
-		_add_piece(template, game.lane_transform(lane)
-			* game.lane_piece_transform(template, span.x, span.y))
+		var world := TrackGeometry.lane_span_world(lane_start, lane_end, lane)
+		var span := TrackGeometry.lane_local_span(lane, world.x, world.y)
+		_add_piece(template, TrackGeometry.lane_transform(lane)
+			* TrackGeometry.lane_piece_transform(template, span.x, span.y))
 
 
 ## 复制一个分片实体并摆到指定轨道位置
@@ -133,14 +132,14 @@ func _process(_delta):
 	# 可见时每帧算；远在轨道之外时隔帧算。
 	if game.view_due(visible, _view_phase):
 		# 本物件所在轨道范围里最高的几何面：近端裁剪按它算
-		var plane_y: float = game.ground_plane_y(lane_start, lane_end)
+		var plane_y := TrackGeometry.ground_plane_y(lane_start, lane_end)
 		position.z = game.z_for_time(target_time, speed_group)
 		visible = game.in_view(position.z, position.z, plane_y)
 
 	# 自动播放：到达判定线即判 Exact+
 	if game.is_autoplay():
 		if current_time >= target_time:
-			game.add_score("Exact+", _popup_position(game))
+			game.apply_judgement("Exact+", _popup_position())
 			judged = true
 			game.mark_for_destroy(self)
 			return
@@ -148,13 +147,14 @@ func _process(_delta):
 
 	# 超过 +100ms 仍没人按 -> Break（原版只有"太晚"才自动判 Miss），然后交给主程序销毁
 	if current_time > target_time + TapJudge.LATE_LIMIT:
-		game.add_score("Break", _popup_position(game))
+		game.apply_judgement("Break", _popup_position())
 		judged = true
 		game.mark_for_destroy(self)
 		return
 
 
 ## 飘字位置：判定线上的键宽中心
-func _popup_position(game) -> Vector3:
-	return Vector3(game.lane_center_x(lane_start, lane_end),
-		game.ground_plane_y(lane_start, lane_end) - game.NOTE_PLANE_PAD, 0.0)
+func _popup_position() -> Vector3:
+	return Vector3(TrackGeometry.lane_center_x(lane_start, lane_end),
+		TrackGeometry.ground_plane_y(lane_start, lane_end) - TrackGeometry.NOTE_PLANE_PAD,
+		0.0)

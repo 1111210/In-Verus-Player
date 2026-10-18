@@ -3,7 +3,7 @@ class_name SlideNote
 extends Node3D
 
 ## 滑键（原版 Flick）：判定窗口是单键的 2 倍（50 / 100 / 200 ms），
-## 且在窗口内"吸附"到出现过的最优档位；过点后不再升档才落地。
+## 且在窗口内"吸附"到出现过的最优档位；过点后档位冻结并落地。
 ## 规则见 Scripts/judges/slide_judge.gd。
 ## **反向滑动不成立**：滑动方向必须与谱面 direction 一致。
 ##
@@ -35,7 +35,7 @@ var region_right: float = 0.0
 func _ready():
 	var game = get_parent()
 	_view_phase = game.view_phase()
-	game.schedule_activation(self, target_time, target_time, game.SKY_PLANE_Y)
+	game.schedule_activation(self, target_time, target_time, TrackGeometry.SKY_PLANE_Y)
 	# 按方向只显示一个楔形：左滑 = 半透明黄，右滑 = 半透明绿
 	var is_left: bool = direction < 0
 	var mesh: MeshInstance3D = mesh_left if is_left else mesh_right
@@ -81,7 +81,7 @@ func _process(_delta):
 	# 可见时每帧算，远在轨道之外时隔帧算
 	if game.view_due(visible, _view_phase):
 		position.z = game.z_for_time(target_time, speed_group)
-		visible = game.in_view(position.z, position.z, game.SKY_PLANE_Y)
+		visible = game.in_view(position.z, position.z, TrackGeometry.SKY_PLANE_Y)
 
 	# 自动播放：到达判定线即判 Exact+
 	if game.is_autoplay():
@@ -119,6 +119,6 @@ func _finish(verdict: String) -> void:
 	var game = get_parent()
 	# 飘字落在滑键区域在判定线上的中点：不能用物件当前的 global_position ——
 	# 提前判定时它还没滑到判定线，拖到窗口末尾才判定时又可能已经出了画面。
-	var popup := Vector3((region_left + region_right) * 0.5, game.SKY_PLANE_Y, 0.0)
-	game.add_score(verdict, popup)
+	var popup := Vector3((region_left + region_right) * 0.5, TrackGeometry.SKY_PLANE_Y, 0.0)
+	game.apply_judgement(verdict, popup)
 	game.mark_for_destroy(self)

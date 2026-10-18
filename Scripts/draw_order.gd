@@ -10,41 +10,62 @@ const DURATION_Y_RANGE := 0.00008
 const DURATION_EPSILON := 1e-6
 
 
-## 返回 (持续时间名次, 最大名次)。持续时间越长名次越小、越靠下；
+## 一次性为全部长按生成 (持续时间名次, 最大名次)，返回顺序与 holds 一致。
 ## 名次只在相同轨道跨度的长按之间比较。
-static func hold_duration_order(chart_info: Dictionary, lane_span: int,
-		duration: float) -> Vector2i:
-	var durations: Array[float] = []
-	var raw_holds: Variant = chart_info.get("holds", [])
-	if typeof(raw_holds) != TYPE_ARRAY:
-		return Vector2i.ZERO
-	for entry in raw_holds:
-		if typeof(entry) != TYPE_ARRAY or entry.size() < 3:
+static func build_hold_duration_orders(holds: Array) -> Array:
+	var unique_by_span: Dictionary = {}
+	var metadata: Array = []
+	for entry in holds:
+		var metrics := _hold_metrics(entry)
+		if metrics.x < 0.0:
+			metadata.append({})
 			continue
-		var start_lane := int(entry[1])
-		var end_lane := start_lane
-		var hold_duration := 0.0
-		if entry.size() >= 5:
-			end_lane = int(entry[2])
-			hold_duration = float(entry[3])
-		else:
-			hold_duration = float(entry[2])
-		if absi(end_lane - start_lane) + 1 != lane_span:
+		var lane_span := int(metrics.x)
+		var duration := metrics.y
+		var duration_key := _duration_key(duration)
+		if not unique_by_span.has(lane_span):
+			unique_by_span[lane_span] = {}
+		var durations: Dictionary = unique_by_span[lane_span]
+		durations[duration_key] = duration
+		metadata.append({"span": lane_span, "key": duration_key})
+
+	var order_by_span: Dictionary = {}
+	for lane_span in unique_by_span:
+		var durations: Dictionary = unique_by_span[lane_span]
+		var keys := durations.keys()
+		keys.sort_custom(func(a, b): return float(durations[a]) > float(durations[b]))
+		var indexes: Dictionary = {}
+		for index in keys.size():
+			indexes[keys[index]] = index
+		order_by_span[lane_span] = {"indexes": indexes, "last": keys.size() - 1}
+
+	var orders: Array = []
+	for meta in metadata:
+		if meta.is_empty():
+			orders.append(Vector2i.ZERO)
 			continue
-		var unique := true
-		for existing in durations:
-			if absf(existing - hold_duration) <= DURATION_EPSILON:
-				unique = false
-				break
-		if unique:
-			durations.append(hold_duration)
-	if durations.is_empty():
-		return Vector2i.ZERO
-	durations.sort_custom(func(a: float, b: float) -> bool: return a > b)
-	for index in durations.size():
-		if absf(durations[index] - duration) <= DURATION_EPSILON:
-			return Vector2i(index, durations.size() - 1)
-	return Vector2i(0, durations.size() - 1)
+		var data: Dictionary = order_by_span[int(meta["span"])]
+		var indexes: Dictionary = data["indexes"]
+		orders.append(Vector2i(int(indexes[int(meta["key"])]), int(data["last"])))
+	return orders
+
+
+static func _hold_metrics(entry) -> Vector2:
+	if typeof(entry) != TYPE_ARRAY or entry.size() < 3:
+		return Vector2(-1.0, 0.0)
+	var start_lane := int(entry[1])
+	var end_lane := start_lane
+	var duration := 0.0
+	if entry.size() >= 5:
+		end_lane = int(entry[2])
+		duration = float(entry[3])
+	else:
+		duration = float(entry[2])
+	return Vector2(absi(end_lane - start_lane) + 1, duration)
+
+
+static func _duration_key(duration: float) -> int:
+	return int(round(duration / DURATION_EPSILON))
 
 
 ## 持续时间越短，名次越大，y 越高（更靠近摄像机），绘制时越靠上层。

@@ -9,9 +9,9 @@ extends RefCounted
 ##  D(t) = ∫_t^{t_judge} v(u) du
 ##
 ## * v 是流速倍率，可以为 0或负数；
-## * 编辑器按**拍**积分，每拍秒数由 BPM 列表给出；播放器的时间轴本来就是秒，
-##  每拍秒数已经折算进来，所以这里直接按秒积分 —— v ≡ 1 时 D 就等于两时刻的
-##  秒数差，与原来「固定流速 × 剩余时间」的结果完全一致；
+## * 编辑器按**拍**积分，每拍秒数由 BPM 列表给出；播放器的时间轴使用秒，
+##  每拍秒数已经折算进来，因此这里直接按秒积分。v ≡ 1 时 D 等于两时刻的
+##  秒数差，也与「固定流速 × 剩余时间」的计算结果一致；
 ## * 距离统一用毫秒表示，与编辑器的 scroll_ms 同量纲。
 ##
 ## 流速列表按「从某一时刻起保持常量」分段存放，并缓存段起点与累计积分
@@ -24,7 +24,6 @@ var segments: Array = []
 var _starts: PackedFloat64Array = PackedFloat64Array()
 var _cumulative: PackedFloat64Array = PackedFloat64Array()
 var _identity: bool = true
-var _min_multiplier: float = 1.0
 
 
 func _init(initial: Array = []) -> void:
@@ -71,7 +70,6 @@ func _rebuild_caches() -> void:
 	_starts = PackedFloat64Array()
 	_cumulative = PackedFloat64Array()
 	_identity = true
-	_min_multiplier = INF
 	var running := 0.0
 	for i in segments.size():
 		var start := float(segments[i][0])
@@ -82,20 +80,12 @@ func _rebuild_caches() -> void:
 		_cumulative.append(running)
 		if absf(multiplier - 1.0) > 1e-9:
 			_identity = false
-		_min_multiplier = minf(_min_multiplier, multiplier)
-	if _min_multiplier == INF:
-		_min_multiplier = 1.0
 
 
 # ------------------------------------------------------------------ 查询
 ## 整条流速列表恒为 1.0：位置就等于时间差，可以跳过积分。
 func is_identity() -> bool:
 	return _identity
-
-
-## 整条列表里的最小倍率，用于生成/剔除时的廉价边界估计。
-func min_multiplier() -> float:
-	return _min_multiplier
 
 
 func segment_count() -> int:

@@ -21,16 +21,13 @@ config/icon="res://icon.svg"
 
 [display]
 
+window/vsync/vsync_mode=1
 window/size/viewport_width=1920
 window/size/viewport_height=1080
 
 [dotnet]
 
-project/assembly_name="InVerusPlayer"
-
-[editor]
-
-movie_writer/movie_file="C:/Users/10067/Videos/output.avi"
+project/assembly_name="In Verus Player"
 
 [input]
 

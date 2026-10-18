@@ -22,9 +22,14 @@
 2. 下载 [Godot Engine 4.7](https://godotengine.org/download/)。
 3. 打开 Godot 项目管理器，点击"导入"，选择克隆仓库中的 `project.godot` 文件。
 
+### 开发工具
+
+手动渲染循环、性能调度等调试工具位于 `tools/`，不会进入发布包。具体运行方式见
+[`tools/README.md`](tools/README.md)。
+
 ## 分支声明
 
-本项目分支自 **[ZeroAd-06/AnteFalsus](https://github.com/ZeroAd-06/AnteFalsus)**，并在其基础上进行修改与重命名。原项目基于 MIT 许可证发布，版权归原作者所有，详见 `LICENSE`。
+本项目派生自 **[ZeroAd-06/AnteFalsus](https://github.com/ZeroAd-06/AnteFalsus)**。原项目基于 MIT 许可证发布，版权归原作者所有，详见 `LICENSE`。
 
 ## 免责声明
 

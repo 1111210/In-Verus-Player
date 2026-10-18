@@ -72,7 +72,7 @@ func last_event_at_or_before(t: float) -> float:
 
 
 ## (t0, t1] 内的全部跳变时刻（升序）。连崩状态机按这些时刻分段积分，
-## 于是"离开多久"是精确值，而不是按帧采样出来的近似值。
+## 因此"离开多久"由跳变时刻精确积分得到。
 func transition_times_between(t0: float, t1: float) -> PackedFloat64Array:
 	var out := PackedFloat64Array()
 	for i in _times.size():

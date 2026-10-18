@@ -1,7 +1,7 @@
 extends CanvasLayer
 
 ## 游玩 HUD：分数 + 谱面元数据。
-## 全部画在 CanvasLayer（2D 叠加层）上，不再参与 3D 相机的透视。
+## 全部画在 CanvasLayer（2D 叠加层）上，独立于 3D 相机透视。
 
 # 字号：分数 > 曲目行 > 难度 / 谱师行
 const SCORE_FONT_SIZE := 64
