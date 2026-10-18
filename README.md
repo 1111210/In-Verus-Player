@@ -1,6 +1,6 @@
 # In Verus Player
 
-> 一个仍在开发中的模拟器，用于播放音游 **[In Falsus](https://store.steampowered.com/app/3971950/In_Falsus/)** 的社区谱面。
+> 一个仍在开发中的模拟器，用于播放音游 [In Falsus](https://store.steampowered.com/app/3971950/In_Falsus/) 的社区谱面。
 
 ---
 
@@ -12,10 +12,10 @@
 
 ### 下载发行包
 
-1. 前往 [**Releases**](https://github.com/1111210/In-Verus-Player/releases) 页面。
+1. 前往 [Releases](https://github.com/1111210/In-Verus-Player/releases) 页面。
 2. 选择与你的操作系统对应的发行包并下载。
 3. 解压下载的压缩包并运行可执行程序。
-4. 打开由该编辑器导出的任意 `.json` 谱面文件即可开始游戏。
+4. 打开由上述编辑器导出的任意 `.json` 谱面文件即可开始游戏。
 
 ### 从源码构建
 
@@ -25,7 +25,7 @@
 
 ## 分支声明
 
-本项目派生自 **[ZeroAd-06/AnteFalsus](https://github.com/ZeroAd-06/AnteFalsus)**。原项目基于 MIT 许可证发布，版权归原作者所有，详见 `LICENSE`。
+本项目派生自 [ZeroAd-06/AnteFalsus](https://github.com/ZeroAd-06/AnteFalsus)。原项目基于 MIT 许可证发布，版权归原作者所有，详见 `LICENSE`。
 
 ## 免责声明
 
