@@ -34,6 +34,11 @@ func verdict_for(press_time: float) -> String:
 	return JudgeTier.bucket(JudgeTier.tap_press_tier((target_time - press_time) * 1000.0))
 
 
+## 判定点是否已经超过可命中的最晚时刻；超过之后只有太晚才自动判 Miss。
+func has_expired(now: float) -> bool:
+	return now > target_time + LATE_LIMIT
+
+
 ## 本物件贡献的判定数量
 func judgement_point_count() -> int:
 	return 1

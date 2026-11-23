@@ -12,15 +12,19 @@ extends RefCounted
 ## 按这个区间线性映射。
 ##  * 空域/禁区的边界是「起点→终点 + 缓动」，播放器的飘带用折线关键点，
 ##  所以按固定点数采样，保留缓入/缓出的形状。
+##  * 轨道物件的 lane_start / lane_end 保留编辑器的轨道编号：整数为常驻轨道，
+##  1.5 / 2.5 / 3.5 为中间三条临时轨道。轨道数改变事件同样从拍换算成秒。
+##  * 编辑器的 timing.offset_ms 是音频流内的偏移，直接算进物件时间；
+##  倍速播放时它在音频源时间上不变，真实耗时自然按倍速缩短。
 
 const EASE_LINEAR := "linear"
 const EASE_IN := "ease_in"
 const EASE_OUT := "ease_out"
 
 # 编辑器合法区对应的播放器世界坐标范围 = 鼠标可达范围。
-# GameMain 会用 SkyCursor 的实际 min_x/max_x 覆盖这两个值，保证两边永远一致。
-var sky_left: float = -3.5
-var sky_right: float = 3.5
+# GameMain 会用 TrackGeometry 的天空合法区覆盖这两个值，保证两边永远一致。
+var sky_left: float = -3.325
+var sky_right: float = 3.325
 # 空域/禁区边界的采样点数
 const REGION_SAMPLES := 9
 # 滑键区域的最小宽度：编辑器里 x_start == x_end 时也要有个可扫过的范围
@@ -86,6 +90,7 @@ func parse(data: Dictionary, base_dir: String = "") -> Dictionary:
 		"slides": [],
 		"audio_path": _resolve_audio(data.get("metadata", {}), base_dir),
 	}
+	out["lane_changes"] = _lane_changes(data.get("lane_changes", {}), converter)
 	var skipped := 0
 	for raw in notes:
 		if typeof(raw) != TYPE_DICTIONARY:
@@ -95,8 +100,12 @@ func parse(data: Dictionary, base_dir: String = "") -> Dictionary:
 		var group := int(raw.get("group", 0))
 		match kind:
 			"lane":
-				var lane_start: int = clampi(int(raw.get("lane_start", 0)), 0, 5)
-				var lane_end: int = clampi(int(raw.get("lane_end", lane_start)), 0, 5)
+				var lane_start: float = _lane_position(raw.get("lane_start", 0))
+				var lane_end: float = _lane_position(raw.get("lane_end", lane_start))
+				if lane_start > lane_end:
+					var swapped := lane_start
+					lane_start = lane_end
+					lane_end = swapped
 				var head: float = converter.beat_to_sec(float(raw.get("beat_start", 0.0)))
 				var tail: float = converter.beat_to_sec(float(raw.get("beat_end", raw.get("beat_start", 0.0))))
 				if tail - head > 1e-4:
@@ -153,6 +162,53 @@ func _speed_groups(raw_groups: Variant, converter) -> Array:
 	return out
 
 
+## 轨道数改变事件：编辑器按拍记录，播放器按秒使用。
+## 三条临时轨道共用同一份时间线，旧版逐轨重复的事件在这里去重。
+func _lane_changes(raw: Variant, converter) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_DICTIONARY:
+		return out
+	var rows: Variant = raw.get("events", [])
+	if typeof(rows) != TYPE_ARRAY:
+		return out
+	for row in rows:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var kind := str(row.get("type", ""))
+		if kind != "fade_in" and kind != "fade_out":
+			continue
+		var start := float(row.get("start_beat", 0.0))
+		var end := float(row.get("end_beat", start))
+		if not is_finite(start) or not is_finite(end) or end <= start:
+			continue
+		out.append([
+			converter.beat_to_sec(start),
+			converter.beat_to_sec(end),
+			kind,
+		])
+	out.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+	var unique: Array = []
+	for entry in out:
+		if not unique.is_empty() and _same_lane_change(unique[unique.size() - 1], entry):
+			continue
+		unique.append(entry)
+	return unique
+
+
+func _same_lane_change(a: Array, b: Array) -> bool:
+	return str(a[2]) == str(b[2]) \
+		and absf(float(a[0]) - float(b[0])) <= 1e-9 \
+		and absf(float(a[1]) - float(b[1])) <= 1e-9
+
+
+## 编辑器轨道编号：整数轨道 0..5，临时轨道 1.5 / 2.5 / 3.5。
+## 读取时吸附到最近的合法位置，避免浮点误差把整数轨道落到错误位置。
+func _lane_position(value: Variant) -> float:
+	if typeof(value) != TYPE_FLOAT and typeof(value) != TYPE_INT:
+		return 0.0
+	return TrackGeometry.nearest_lane_position(float(value))
+
+
 func _region(raw: Dictionary, converter, group: int) -> Array:
 	var beat_start := float(raw.get("beat_start", 0.0))
 	var beat_end := float(raw.get("beat_end", beat_start))
@@ -179,11 +235,11 @@ func _curve_value(curve: Dictionary, progress: float) -> float:
 	var start := float(curve.get("start", 0.0))
 	var end := float(curve.get("end", start))
 	var p := clampf(progress, 0.0, 1.0)
-	var ease := str(curve.get("ease", EASE_LINEAR))
+	var easing := str(curve.get("ease", EASE_LINEAR))
 	var k := p
-	if ease == EASE_IN:
+	if easing == EASE_IN:
 		k = p * p
-	elif ease == EASE_OUT:
+	elif easing == EASE_OUT:
 		k = 1.0 - (1.0 - p) * (1.0 - p)
 	return start + (end - start) * k
 
@@ -253,7 +309,6 @@ func _last_time(chart: Dictionary) -> float:
 
 ## 拍 <-> 秒 换算
 class _TimeConverter extends RefCounted:
-	var _starts: PackedFloat64Array = PackedFloat64Array()
 	var _beats: PackedFloat64Array = PackedFloat64Array()   # 每段起点累计秒
 	var _bpms: PackedFloat64Array = PackedFloat64Array()
 	var _start_beats: PackedFloat64Array = PackedFloat64Array()

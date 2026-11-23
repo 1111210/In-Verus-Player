@@ -51,6 +51,13 @@ func _finish() -> String:
 	return JudgeTier.bucket(tier if tier != JudgeTier.NONE else JudgeTier.MISS)
 
 
+## 自动播放直接判 Exact+：锁定档位并返回结果，调用方不再直接改判定器状态。
+func mark_exact() -> String:
+	tier = JudgeTier.SHINY
+	finalized = true
+	return JudgeTier.bucket(JudgeTier.SHINY)
+
+
 ## 原版 `_nz` 的逐帧判定
 func _update(now: float, force: bool) -> String:
 	if finalized:

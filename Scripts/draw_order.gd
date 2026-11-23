@@ -1,13 +1,39 @@
 class_name DrawOrder
 extends RefCounted
 
-## 地面长按在同一图层、同一轨道跨度内的持续时间排序。
+## 绘制顺序：图层与轨道跨度决定材质 render_priority，持续时间决定同优先级
+## 长按之间的 y 偏移。物件的摆放与判定不受这里影响。
 ##
-## Godot 的 render_priority 只有 -128..127，放不下任意数量的持续时间档位。
-## 因此主图层与轨道跨度继续由材质 render_priority 决定，这里提供小于一个
-## 优先级档位的 y 偏移，仅用于同优先级的透明长按之间做时间排序。
+## 图层顺序与编辑器 In Verus 的 model/notes.py 基本一致，只有空域与禁区被拆成
+## 两层：两者可以在同一位置重叠，分成两层后各自的半透明颜色按固定顺序叠加，
+## 不会因为排序抖动互相盖住。滑键仍在最上层。
+##
+## Godot 的 render_priority 只有 -128..127，放不下任意数量的持续时间档位，
+## 因此同图层、同跨度内再用小于一个优先级档位的 y 偏移区分持续时间。
+
+# 图层：自下而上为多轨长按、单轨长按、多轨单键、单轨单键、空域、禁区、滑键
+const LAYER_MULTI_HOLD := 0
+const LAYER_SINGLE_HOLD := 1
+const LAYER_MULTI_TAP := 2
+const LAYER_SINGLE_TAP := 3
+const LAYER_REGION := 4
+const LAYER_FORBIDDEN := 5
+const LAYER_SLIDE := 6
+# 同层内跨的轨道越多越先画，最宽跨 9 条显示轨道；区间物件取 0 跨度，
+# 因此每个图层要预留 10 个优先级取值，相邻图层才不会撞在一起。
+const LANE_SPAN_MAX := 9
+const LAYER_PRIORITY_STRIDE := 10
+
 const DURATION_Y_RANGE := 0.00008
 const DURATION_EPSILON := 1e-6
+
+
+## 材质 render_priority：图层越高数值越大，同层里跨度越大数值越小。
+static func layer_priority(layer: int, lane_span: int = 0) -> int:
+	var span_term := LANE_SPAN_MAX
+	if lane_span > 0:
+		span_term = LANE_SPAN_MAX - clampi(lane_span, 1, LANE_SPAN_MAX)
+	return layer * LAYER_PRIORITY_STRIDE + span_term
 
 
 ## 一次性为全部长按生成 (持续时间名次, 最大名次)，返回顺序与 holds 一致。
@@ -53,15 +79,15 @@ static func build_hold_duration_orders(holds: Array) -> Array:
 static func _hold_metrics(entry) -> Vector2:
 	if typeof(entry) != TYPE_ARRAY or entry.size() < 3:
 		return Vector2(-1.0, 0.0)
-	var start_lane := int(entry[1])
+	var start_lane := float(entry[1])
 	var end_lane := start_lane
 	var duration := 0.0
 	if entry.size() >= 5:
-		end_lane = int(entry[2])
+		end_lane = float(entry[2])
 		duration = float(entry[3])
 	else:
 		duration = float(entry[2])
-	return Vector2(absi(end_lane - start_lane) + 1, duration)
+	return Vector2(float(TrackGeometry.display_span_count(start_lane, end_lane)), duration)
 
 
 static func _duration_key(duration: float) -> int:

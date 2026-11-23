@@ -1,41 +1,29 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://dtn7k676ffv60"]
 
-[ext_resource type="Script" path="res://Scripts/hold_note.gd" id="1_hold"]
-[ext_resource type="Shader" path="res://Scripts/clip_behind_line.gdshader" id="2_clip"]
+[ext_resource type="Script" uid="uid://lwlreqax3o31" path="res://Scripts/hold_note.gd" id="1_hold"]
+[ext_resource type="Shader" uid="uid://ctvo1vvfj13vv" path="res://Scripts/clip_behind_line.gdshader" id="2_clip"]
 
 [sub_resource type="ShaderMaterial" id="Material_body"]
+render_priority = 0
 shader = ExtResource("2_clip")
-shader_parameter/tint = Color(0.42, 0.62, 1, 0.75)
+shader_parameter/tint = Color(0.3882353, 0.81960785, 0.9098039, 0.84705883)
 shader_parameter/far_z = -50.0
 shader_parameter/near_z = 3.0
-
-[sub_resource type="ShaderMaterial" id="Material_head"]
-shader = ExtResource("2_clip")
-shader_parameter/tint = Color(0.55, 0.75, 1, 0.95)
-shader_parameter/far_z = -50.0
-shader_parameter/near_z = 3.0
-
-[sub_resource type="ShaderMaterial" id="Material_body_multi"]
-shader = ExtResource("2_clip")
-shader_parameter/tint = Color(0.93, 0.96, 1, 0.75)
-shader_parameter/far_z = -50.0
-shader_parameter/near_z = 3.0
-
-[sub_resource type="ShaderMaterial" id="Material_head_multi"]
-shader = ExtResource("2_clip")
-shader_parameter/tint = Color(0.98, 0.99, 1, 0.95)
-shader_parameter/far_z = -50.0
-shader_parameter/near_z = 3.0
-
-[sub_resource type="ShaderMaterial" id="Material_edge"]
-shader = ExtResource("2_clip")
-shader_parameter/tint = Color(0.35, 0.58, 1, 0.95)
-shader_parameter/far_z = -50.0
-shader_parameter/near_z = 3.0
+shader_parameter/now_norm = -1.0
+shader_parameter/draw_edges = false
 
 [sub_resource type="BoxMesh" id="Mesh_body_single"]
 material = SubResource("Material_body")
 size = Vector3(0.94, 0.02, 1)
+
+[sub_resource type="ShaderMaterial" id="Material_body_multi"]
+render_priority = 0
+shader = ExtResource("2_clip")
+shader_parameter/tint = Color(0.92941177, 0.9607843, 1, 0.84705883)
+shader_parameter/far_z = -50.0
+shader_parameter/near_z = 3.0
+shader_parameter/now_norm = -1.0
+shader_parameter/draw_edges = false
 
 [sub_resource type="BoxMesh" id="Mesh_body_middle"]
 material = SubResource("Material_body_multi")
@@ -45,9 +33,40 @@ size = Vector3(1, 0.02, 1)
 material = SubResource("Material_body_multi")
 size = Vector3(0.97, 0.02, 1)
 
+[sub_resource type="ShaderMaterial" id="Material_edge"]
+render_priority = 0
+shader = ExtResource("2_clip")
+shader_parameter/tint = Color(0.3882353, 0.81960785, 0.9098039, 1)
+shader_parameter/far_z = -50.0
+shader_parameter/near_z = 3.0
+shader_parameter/now_norm = -1.0
+shader_parameter/draw_edges = false
+
+[sub_resource type="BoxMesh" id="Mesh_strip"]
+material = SubResource("Material_edge")
+size = Vector3(0.12, 0.02, 1)
+
+[sub_resource type="ShaderMaterial" id="Material_head"]
+render_priority = 0
+shader = ExtResource("2_clip")
+shader_parameter/tint = Color(0.3882353, 0.81960785, 0.9098039, 1)
+shader_parameter/far_z = -50.0
+shader_parameter/near_z = 3.0
+shader_parameter/now_norm = -1.0
+shader_parameter/draw_edges = false
+
 [sub_resource type="BoxMesh" id="Mesh_head_single"]
 material = SubResource("Material_head")
 size = Vector3(0.94, 0.02, 0.25)
+
+[sub_resource type="ShaderMaterial" id="Material_head_multi"]
+render_priority = 0
+shader = ExtResource("2_clip")
+shader_parameter/tint = Color(0.98, 0.99, 1, 0.95)
+shader_parameter/far_z = -50.0
+shader_parameter/near_z = 3.0
+shader_parameter/now_norm = -1.0
+shader_parameter/draw_edges = false
 
 [sub_resource type="BoxMesh" id="Mesh_head_middle"]
 material = SubResource("Material_head_multi")
@@ -57,65 +76,61 @@ size = Vector3(1, 0.02, 0.25)
 material = SubResource("Material_head_multi")
 size = Vector3(0.97, 0.02, 0.25)
 
-[sub_resource type="BoxMesh" id="Mesh_strip"]
-material = SubResource("Material_edge")
-size = Vector3(0.12, 0.02, 1)
-
 [sub_resource type="BoxMesh" id="Mesh_head_strip"]
 material = SubResource("Material_edge")
 size = Vector3(0.12, 0.02, 0.25)
 
-[node name="HoldNote" type="Node3D"]
+[node name="HoldNote" type="Node3D" unique_id=306126190]
 script = ExtResource("1_hold")
 
-[node name="PieceBodySingle" type="MeshInstance3D" parent="."]
+[node name="PieceBodySingle" type="MeshInstance3D" parent="." unique_id=1700525567]
 visible = false
 mesh = SubResource("Mesh_body_single")
 
-[node name="PieceBodyMiddle" type="MeshInstance3D" parent="."]
+[node name="PieceBodyMiddle" type="MeshInstance3D" parent="." unique_id=877278211]
 visible = false
 mesh = SubResource("Mesh_body_middle")
 
-[node name="PieceBodyEdgeLeft" type="MeshInstance3D" parent="."]
-visible = false
+[node name="PieceBodyEdgeLeft" type="MeshInstance3D" parent="." unique_id=1396211995]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.015, 0, 0)
+visible = false
 mesh = SubResource("Mesh_body_edge")
 
-[node name="Strip" type="MeshInstance3D" parent="PieceBodyEdgeLeft"]
+[node name="Strip" type="MeshInstance3D" parent="PieceBodyEdgeLeft" unique_id=464347502]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.425, 0.002, 0)
 mesh = SubResource("Mesh_strip")
 
-[node name="PieceBodyEdgeRight" type="MeshInstance3D" parent="."]
-visible = false
+[node name="PieceBodyEdgeRight" type="MeshInstance3D" parent="." unique_id=980877405]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.015, 0, 0)
+visible = false
 mesh = SubResource("Mesh_body_edge")
 
-[node name="Strip" type="MeshInstance3D" parent="PieceBodyEdgeRight"]
+[node name="Strip" type="MeshInstance3D" parent="PieceBodyEdgeRight" unique_id=1042307428]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.425, 0.002, 0)
 mesh = SubResource("Mesh_strip")
 
-[node name="PieceHeadSingle" type="MeshInstance3D" parent="."]
+[node name="PieceHeadSingle" type="MeshInstance3D" parent="." unique_id=1895377370]
 visible = false
 mesh = SubResource("Mesh_head_single")
 
-[node name="PieceHeadMiddle" type="MeshInstance3D" parent="."]
+[node name="PieceHeadMiddle" type="MeshInstance3D" parent="." unique_id=603425879]
 visible = false
 mesh = SubResource("Mesh_head_middle")
 
-[node name="PieceHeadEdgeLeft" type="MeshInstance3D" parent="."]
-visible = false
+[node name="PieceHeadEdgeLeft" type="MeshInstance3D" parent="." unique_id=1413984853]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.015, 0, 0)
+visible = false
 mesh = SubResource("Mesh_head_edge")
 
-[node name="Strip" type="MeshInstance3D" parent="PieceHeadEdgeLeft"]
+[node name="Strip" type="MeshInstance3D" parent="PieceHeadEdgeLeft" unique_id=573797641]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.425, 0.002, 0)
 mesh = SubResource("Mesh_head_strip")
 
-[node name="PieceHeadEdgeRight" type="MeshInstance3D" parent="."]
-visible = false
+[node name="PieceHeadEdgeRight" type="MeshInstance3D" parent="." unique_id=921525442]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.015, 0, 0)
+visible = false
 mesh = SubResource("Mesh_head_edge")
 
-[node name="Strip" type="MeshInstance3D" parent="PieceHeadEdgeRight"]
+[node name="Strip" type="MeshInstance3D" parent="PieceHeadEdgeRight" unique_id=803306620]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.425, 0.002, 0)
 mesh = SubResource("Mesh_head_strip")

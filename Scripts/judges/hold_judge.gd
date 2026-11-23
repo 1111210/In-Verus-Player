@@ -33,6 +33,7 @@ var verdicts: Array = []
 var judged_count: int = 0
 
 var head_time: float = 0.0
+var end_time: float = 0.0
 var head_tier: int = JudgeTier.NONE
 var head_verdict: String = ""
 var head_judged: bool = false
@@ -40,7 +41,7 @@ var head_judged: bool = false
 var _mercy: bool = false
 
 
-func setup(tick_times: Array, start_sec: float) -> void:
+func setup(tick_times: Array, start_sec: float, tail_sec: float) -> void:
 	ticks = tick_times.duplicate()
 	tiers = []
 	tiers.resize(ticks.size())
@@ -50,6 +51,7 @@ func setup(tick_times: Array, start_sec: float) -> void:
 	verdicts.fill("")
 	judged_count = 0
 	head_time = start_sec
+	end_time = maxf(tail_sec, start_sec)
 	head_tier = JudgeTier.NONE
 	head_verdict = ""
 	head_judged = false
@@ -78,16 +80,16 @@ func on_press(press_time: float) -> Array:
 	return out
 
 
-## 提前松手宽恕标记：音符已经开始、当前没有任何手指按在它上面、
-## 且剩余长按时间 > 50ms 时由主程序每帧写入（原版 `_Oz` 组循环）。
-func mark_early_release() -> void:
-	_mercy = true
-
-
-## 推进到 now：先补"没按下的开头判定"，再逐个 tick 评估。
-## 返回本帧新产生的判定 [[下标, verdict], ...]，下标 -1 表示开头点击。
+## 推进到 now：先判断是否需要记一次提前松手宽恕，再补"没按下的开头判定"，
+## 最后逐个 tick 评估。返回本帧新产生的判定 [[下标, verdict], ...]，
+## 下标 -1 表示开头点击。
 func step(now: float, lanes: HoldLaneState) -> Array:
 	var out: Array = []
+	# 提前松手宽恕：音符已经开始、覆盖范围内没有任何轨道按住、还剩 >50ms 时
+	# 记一次，由接下来第一个落定的 tick 消费（原版 _Oz 组循环）。
+	if now >= head_time and not lanes.any_held(now) \
+			and (end_time - now) * 1000.0 > 50.0:
+		_mercy = true
 	# 开头点击：窗口走完还没按下 -> Break（只有太晚才自动判）
 	if not head_judged and (now - head_time) * 1000.0 > JudgeTier.A_NEAR + 1e-9:
 		_set_head(JudgeTier.MISS, out)

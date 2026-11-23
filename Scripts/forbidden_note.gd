@@ -21,9 +21,9 @@ extends ArcNote
 
 
 func _ready():
-	color_safe = Color(0.8, 0.13, 0.13, 0.7)      # 安全
-	color_danger = Color(0.8, 0.13, 0.13, 0.7)     # 危险
-	note_layer = get_parent().LAYER_FORBIDDEN      # 压在空域之上
+	color_safe = Color(0.8, 0.13, 0.13, FILL_ALPHA)      # 安全
+	color_danger = Color(0.8, 0.13, 0.13, FILL_ALPHA)     # 危险
+	note_layer = DrawOrder.LAYER_FORBIDDEN      # 压在空域之上
 	judge = ForbiddenJudge.new()                   # 专属判定器：规则同空域，"保持"取反
 	super._ready()
 

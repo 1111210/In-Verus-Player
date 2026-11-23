@@ -1,15 +1,17 @@
-# game.gd
+# game_main.gd
 extends Node3D
+
+## 会话编排：模式状态机、歌曲时钟、输入派发、坐标换算、计分与物件生命周期。
+## 轨道视觉交给 TrackView，物件调度与活动表交给 NoteScheduler。
 
 @onready var music_player = $MusicPlayer
 @onready var score_display = $ScoreOverlay
 @onready var sky_cursor = $SkyCursor
 @onready var ui: GameUI = $UI
+@onready var camera: Camera3D = $Camera3D
 
 # 游戏内的当前时间
 var song_position_sec: float = 0.0
-# 歌曲是否正在播放
-var is_playing: bool = false
 # 计分用的"半倍权重"整数累加：Exact+/Exact = 2、Near = 1、Break = 0。
 # 分数只在需要时由 score_value() 用一次除法算出，逐次累加的浮点误差
 # 因此完全不存在 —— 任意物量下的结果都与手算逐位一致。
@@ -17,12 +19,14 @@ const SCORE_UNITS := {"Exact+": 2, "Exact": 2, "Near": 1, "Break": 0}
 var score_units: int = 0
 var judge_point_count: int = 0
 # 判定窗口统一收敛到 TapJudge，见 Scripts/judges/tap_judge.gd
-# Note下落的距离
-const NOTE_SPAWN_Z = -50.0
-# 轨道远端对应的滚动毫秒，默认手感为 1.25 秒。
+# 物件下落的起点 = 轨道最远端：物件在这里出现，不会再浮在轨道尽头之外
+const NOTE_SPAWN_Z := TrackGeometry.TRACK_FAR_Z
+# 轨道远端对应的滚动毫秒基准（基本流速 1.0、倍速 1.0 时）
 const DEFAULT_SCROLL_SPAN_MS = 1250.0
 # 预加载JudgementDisplay场景
 const JUDGEMENT_DISPLAY_SCENE = preload("res://Scenes/judgement_display.tscn")
+const TRACK_VIEW_SCRIPT = preload("res://Scripts/track_view.gd")
+const NOTE_SCHEDULER_SCRIPT = preload("res://Scripts/note_scheduler.gd")
 # 长按 / 空域的判定点间隔：每半拍一个 tick（原版 _pb 的 T = 60000/BPM × 0.5 ms）
 const HOLD_INTERVAL_BEATS = 0.5
 # 进入游戏后先跑这么久的预备时间
@@ -41,45 +45,58 @@ const NEAR_CLIP_SAFETY := 0.02
 const VIEW_UPDATE_STRIDE := 3
 # 一倍得分基准：满分 1e8 按**本谱面的总判定数量**均分
 const TOTAL_SCORE := 100000000.0
+# 倍速练习的计分指数：最终分数 = 当前计分规则 × 倍率^0.6
+const PRACTICE_SCORE_EXPONENT := 0.6
 
 # ---------------------------------------------------------------- 绘制顺序
-## 物件图层：与编辑器 In Verus 的 model/notes.py::layer_rank 一一对应，
-## 自下而上 = 多轨长按 < 单轨长按 < 多轨单键 < 单轨单键 < 空域 < 禁区 < 滑键。
-##
-const LAYER_MULTI_HOLD := 0
-const LAYER_SINGLE_HOLD := 1
-const LAYER_MULTI_TAP := 2
-const LAYER_SINGLE_TAP := 3
-const LAYER_REGION := 4
-const LAYER_FORBIDDEN := 5
-const LAYER_SLIDE := 6
-## 每个图层占用的优先级区间宽度
-const LAYER_PRIORITY_STRIDE := 8
-## 同层内的排序与编辑器一致：多轨物件**跨的轨道越多越先画**，
-## 这样窄物件不会被宽物件压住。
-const LANE_SPAN_MAX := 6
+## 9 条显示轨道对应的输入动作，下标与 TrackGeometry 的显示轨道下标一致。
+## 临时轨道 1.5 / 2.5 / 3.5 依次使用 z / x / c。
+const DISPLAY_ACTIONS = [
+	"ground_track_0_press",
+	"ground_track_1_press",
+	"ground_track_1_5_press",
+	"ground_track_2_press",
+	"ground_track_2_5_press",
+	"ground_track_3_press",
+	"ground_track_3_5_press",
+	"ground_track_4_press",
+	"ground_track_5_press",
+]
 
-
-## 图元材质的 transparent render_priority：数值越大越靠上层。
-## lane_span = 物件跨的轨道数。
-func layer_priority(layer: int, lane_span: int = 0) -> int:
-	var span_term := LANE_SPAN_MAX
-	if lane_span > 0:
-		span_term = LANE_SPAN_MAX - clampi(lane_span, 1, LANE_SPAN_MAX)
-	return layer * LAYER_PRIORITY_STRIDE + span_term
 
 # --- 运行状态 ---
 enum Mode { MENU, PLAYING, PAUSED, RESULT }
 var mode: int = Mode.MENU
-# 谱面延迟：正数让谱面落后音频，负数让音频落后谱面
+# 音频延迟：正数让谱面落后音频，负数让音频落后谱面。
+# 这里表示系统播放通道的真实时间延迟，设置值不随倍速变化；
+# 换算成谱面时间时按 practice_rate 放大。
 var chart_delay_ms: float = 0.0
 # 基本流速倍率：1.0 = 默认速度；数值越大，物件从轨道尽头到判定线的时间越短
 var speed_multiplier: float = 1.0
+# 倍速练习倍率：音频与谱面时钟按该倍率推进，物件在屏幕上的移动速度保持不变
+var practice_rate: float = 1.0
+# 鼠标灵敏度：任意正浮点数，1.0 = 默认手感
+var mouse_sensitivity: float = 1.0
+# 播放器音频延迟（系统播放通道延迟，真实时间）换算成谱面时间后的值
+var chart_latency_sec: float = 0.0
 # 当前这一局使用的谱面
 var chart_info: Dictionary = {}
 var _pending_chart: Dictionary = {}
 var _last_note_time: float = 0.0
 var chart_note_count: int = 0
+# 三条临时轨道的淡入 / 淡出时间线（空 = 全程 6K）
+var lane_changes: LaneChangeTimeline = null
+# 当前时刻临时轨道的存在度 0..1：0 = 不存在，1 = 完全出现
+var lane_presence: float = 0.0
+# 轨道布局版本：存在度变化时递增，物件据此重建 / 更新分片
+var lane_layout_revision: int = 0
+# --- 轨道总宽度带来的整体缩放 ---
+# 当前天空合法区相对基础值的比例
+var _sky_scale: float = 1.0
+# 轨道面板、按键光效、判定线与摄像头的摆放
+var _track_view = null
+# 判定飘字节点池：动画结束后隐藏并复用
+var _popup_pool: Array = []
 # 结算统计
 var counts := {"Exact+": 0, "Exact": 0, "Near": 0, "Break": 0}
 # 自动播放：忽略输入、不捕捉鼠标，所有判定点自动 Exact+
@@ -87,9 +104,9 @@ var autoplay: bool = false
 var _first_note_time: float = 0.0
 var _silent_clock: bool = false
 # 音频时钟的两帧状态：用来发现"播放位置不动了"
-var _audio_clock: float = -1.0
+var _audio_clock: float = -INF
 var _audio_stall: float = 0.0
-# 负谱面延迟时，音频正式播放前需要等待的秒数
+# 负音频延迟时，音频正式播放前需要等待的谱面时间
 var _audio_start_delay_remaining: float = 0.0
 # 歌曲是否自然播放完毕；无音频的谱面由 _silent_clock 视为歌曲侧已完成
 var _song_finished: bool = false
@@ -121,32 +138,45 @@ var _clock_last_advance: float = 0.05
 # 速度组：由谱面的 speed_groups 段构建
 var speed_groups: Dictionary = {}
 var default_speed_group: SpeedGroup = null
-# 轨道按键时间线：StateTimeline × 6
+# 轨道按键时间线：StateTimeline × 9（6 条常驻轨道 + 3 条临时轨道）
 var track_keys: Array = []
 # BPM / 小节
 var timing: TimingMap = null
 # 小节线节点
 var bar_lines: BarLines = null
-# 轨道远端对应的滚动毫秒
+# 轨道远端对应的滚动毫秒（谱面时间）；倍速练习时按 practice_rate 放大，
+# 使物件在屏幕上的真实移动速度不随倍速变化
 var scroll_span_ms: float = DEFAULT_SCROLL_SPAN_MS
 var _z_near_cache: Dictionary = {}
 var _spawner: ChartObjectSpawner = null
+# 物件激活队列、待销毁队列与活动物件表
+var _notes = null
 
 func _ready():
+	# 主循环同时驱动输入泵与渲染：把帧率上限设到屏幕当前刷新率，
+	# 帧率越高，鼠标事件被泵入与派发的频率越高。
+	# Godot 只能读到当前显示模式的刷新率，读不到显示器支持的全部模式；查不到时退回 240。
+	var refresh_rate: float = DisplayServer.screen_get_refresh_rate()
+	if is_finite(refresh_rate) and refresh_rate >= 1.0:
+		Engine.max_fps = int(round(refresh_rate))
+	else:
+		Engine.max_fps = 240
+	# 鼠标逐事件上报：关闭输入累积，一帧内可以拿到多个 InputEventMouseMotion。
+	# SkyCursor 记录它们的路径，GameMain 再把路径还原成帧内子样本。
+	Input.use_accumulated_input = false
 	_spawner = ChartObjectSpawner.new(self)
+	_notes = NOTE_SCHEDULER_SCRIPT.new()
 	music_player.process_mode = Node.PROCESS_MODE_ALWAYS
 	track_keys = []
-	for i in TrackGeometry.LANE_COUNT:
+	for i in TrackGeometry.DISPLAY_LANE_COUNT:
 		track_keys.append(StateTimeline.new())
-	# 每条轨道的按键指示副本
-	_track_lights = []
-	for i in TrackGeometry.LANE_COUNT:
-		_track_lights.append(get_node_or_null("Tracks/TrackLit%d" % i))
+	# 轨道面板、按键指示、判定线与摄像头基准由 TrackView 统一摆放
+	_track_view = TRACK_VIEW_SCRIPT.new()
+	_track_view.setup(self)
 	# 先建好默认速度组与空的 timing：菜单阶段的小节线 / 位置换算都依赖它们
 	_build_speed_groups()
-	# 鼠标可达范围以这里为准
-	sky_cursor.min_x = TrackGeometry.SKY_MIN_X
-	sky_cursor.max_x = TrackGeometry.SKY_MAX_X
+	# 菜单阶段三条临时轨道不存在，轨道面板按基线几何摆放
+	_apply_track_visuals()
 	# 物件不在这里生成：等玩家选好谱面、按下开始之后再建
 	_build_bar_lines()
 	# 开始界面：先不播放音乐，等玩家选好谱面并按开始
@@ -191,9 +221,15 @@ func _on_chart_selected(path: String) -> void:
 		ui.set_hint("提示：" + loader.last_error)
 
 
-func _on_start_pressed(new_chart_delay_ms: float, speed: float) -> void:
+func _on_start_pressed(new_chart_delay_ms: float, speed: float,
+		new_practice_rate: float, new_mouse_sensitivity: float) -> void:
 	chart_delay_ms = clampf(new_chart_delay_ms, -5000.0, 5000.0)
 	speed_multiplier = maxf(0.05, speed)
+	practice_rate = clampf(new_practice_rate,
+		GameUI.PRACTICE_RATE_MIN, GameUI.PRACTICE_RATE_MAX)
+	# 输入框已经校验过；这里再防一次，非法值保留上一局的设置
+	if is_finite(new_mouse_sensitivity) and new_mouse_sensitivity > 0.0:
+		mouse_sensitivity = new_mouse_sensitivity
 	if _pending_chart.is_empty():
 		ui.set_hint("还没有选择谱面。")
 		return
@@ -207,10 +243,11 @@ func _on_retry_pressed() -> void:
 
 func _on_menu_pressed() -> void:
 	mode = Mode.MENU
-	is_playing = false
 	_audio_start_delay_remaining = 0.0
 	music_player.stream_paused = false
 	music_player.stop()
+	lane_changes = null
+	_update_lane_layout(true)
 	ui.show_menu()
 	score_display.hide_hud()
 	_clear_track_lights()
@@ -228,6 +265,8 @@ func _start_run() -> void:
 		return
 	get_tree().paused = false
 	autoplay = ui.autoplay_enabled()
+	practice_rate = clampf(practice_rate,
+		GameUI.PRACTICE_RATE_MIN, GameUI.PRACTICE_RATE_MAX)
 	_clear_objects()
 	# 上一局的按键跳变必须清掉：新一局的时钟会退回到开头，StateTimeline.record() 会把
 	# 更早的时间戳当成"时间倒流"整条丢弃，而长按判定仍然会查到上一局的按键
@@ -236,13 +275,24 @@ func _start_run() -> void:
 		history.clear()
 	# 输入端状态复位：上一局的待派发按键不能带进新的一局
 	_pending_presses.clear()
+	# 鼠标事件路径同样复位：新一局不继承上一局的位置与灵敏度
+	sky_cursor.sensitivity = mouse_sensitivity
+	sky_cursor.snap_actual_to_judge()
+	sky_cursor.clear_motion()
+	_skip_swipe_frame = true
 	_clear_track_lights()
-	scroll_span_ms = DEFAULT_SCROLL_SPAN_MS / maxf(0.05, speed_multiplier)
+	scroll_span_ms = DEFAULT_SCROLL_SPAN_MS * practice_rate / maxf(0.05, speed_multiplier)
+	# 谱面 timing.offset_ms 已经算进物件时间，它是音频流内的偏移：
+	# 倍速播放时源时间不变，真实耗时按 1/rate 变化，不能再乘倍速。
+	# 系统播放通道延迟是真实时间，设置值不变，换算成谱面时间时按倍速放大。
+	chart_latency_sec = chart_delay_ms / 1000.0 * practice_rate
 	_build_speed_groups()
 	# ChartLoader 已经算好谱面边界；物件的活跃窗口直接使用这份结果。
 	_first_note_time = float(chart_info.get("first_time", 0.0))
 	_last_note_time = maxf(float(chart_info.get("last_time", 0.0)), _first_note_time)
 	song_position_sec = _first_note_time - LEAD_IN_SECONDS
+	lane_changes = LaneChangeTimeline.new(_chart_list("lane_changes"))
+	_update_lane_layout(true)
 	_build_notes()
 	if bar_lines != null:
 		bar_lines.timing = timing
@@ -255,29 +305,20 @@ func _start_run() -> void:
 	music_player.stream_paused = false
 	var stream := _load_audio(str(chart_info.get("audio_path", "")))
 	music_player.stream = stream
+	# 倍速练习：音高与速度一起变化，音频流位置也按该倍率推进
+	music_player.pitch_scale = practice_rate
 	_silent_clock = stream == null
 	_song_finished = _silent_clock
 	_audio_start_delay_remaining = 0.0
-	_audio_clock = -1.0
+	_audio_clock = -INF
 	_audio_stall = 0.0
 	var lead_in: float = _first_note_time - LEAD_IN_SECONDS
-	var delay_sec := chart_delay_ms / 1000.0
-	if _silent_clock:
-		song_position_sec = lead_in - maxf(0.0, delay_sec)
-	else:
-		var audio_start := maxf(0.0, lead_in)
-		music_player.play()
-		music_player.seek(audio_start)
-		if delay_sec < 0.0:
-			_audio_start_delay_remaining = maxf(
-				0.0, audio_start - delay_sec - lead_in)
-			music_player.stream_paused = true
-			song_position_sec = lead_in
-		else:
-			song_position_sec = audio_start - delay_sec
+	song_position_sec = _begin_audio(lead_in)
+	# 子帧采样的时间基准：第一帧的鼠标事件铺在这之后
+	_prev_mouse_time = song_position_sec
 	# 时钟起点定好之后立刻锚定：第一帧的输入事件也要拿到正确的精确时间
 	_anchor_clock()
-	is_playing = true
+	_update_lane_layout(false)
 	mode = Mode.PLAYING
 	score_display.set_chart_info(chart_info.get("metadata", {}))
 	score_display.show_hud()
@@ -293,15 +334,34 @@ func is_autoplay() -> bool:
 	return autoplay
 
 
+## 按音频与延迟决定本局谱面时钟的起点，返回起始谱面时间。
+## 非静默谱面在这里播放并定位音频；负延迟时先让谱面时钟追上再放音频。
+func _begin_audio(lead_in: float) -> float:
+	if _silent_clock:
+		# 没有音频时不存在音频对齐问题，直接从首个物件前 3 秒开始
+		return lead_in
+	# 谱面时间与音频流位置使用同一套源时间
+	var source_start := maxf(0.0, lead_in)
+	music_player.play()
+	music_player.seek(source_start)
+	var chart_start := source_start - chart_latency_sec
+	if chart_latency_sec < 0.0 and chart_start > lead_in:
+		# 负延迟：音频应当晚于谱面开始。先让谱面时钟追上，期间暂停音频；
+		# 倒计时按谱面时间（delta × practice_rate）递减。
+		_audio_start_delay_remaining = chart_start - lead_in
+		music_player.stream_paused = true
+		return lead_in
+	return chart_start
+
+
 func is_paused() -> bool:
 	return mode == Mode.PAUSED
 
 
 func _pause_game() -> void:
-	if mode != Mode.PLAYING or not is_playing:
+	if mode != Mode.PLAYING:
 		return
 	mode = Mode.PAUSED
-	_audio_start_delay_remaining = 0.0
 	music_player.stream_paused = true
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	ui.show_pause()
@@ -317,12 +377,15 @@ func _on_resume_requested() -> void:
 func _on_resume_countdown_finished() -> void:
 	if mode != Mode.PAUSED:
 		return
-	_audio_start_delay_remaining = 0.0
-	music_player.stream_paused = false
-	_audio_clock = -1.0
+	music_player.stream_paused = _audio_start_delay_remaining > 0.0
+	_audio_clock = -INF
 	_audio_stall = 0.0
 	mode = Mode.PLAYING
 	get_tree().paused = false
+	# 暂停期间没有鼠标事件，恢复后从当前时刻重新开始铺子样本
+	sky_cursor.clear_motion()
+	_prev_mouse_time = song_position_sec
+	_skip_swipe_frame = true
 	_anchor_clock()
 	ui.show_playing()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE if autoplay else Input.MOUSE_MODE_CAPTURED)
@@ -333,7 +396,6 @@ func _on_music_finished() -> void:
 
 
 func _finish_run() -> void:
-	is_playing = false
 	_audio_start_delay_remaining = 0.0
 	music_player.stream_paused = false
 	music_player.stop()
@@ -350,12 +412,12 @@ func _finish_run() -> void:
 			judged_total, judge_point_count, judged_total - judge_point_count])
 	score_display.hide_hud()
 	ui.show_result(int(round(score_value())), counts, chart_note_count, autoplay,
-		judge_point_count)
+		judge_point_count, practice_rate)
 	get_tree().paused = true
 
 
 ## 当前谱面的某一类数据：
-## taps / holds / regions / forbiddens / slides / speed_groups / timing
+## taps / holds / regions / forbiddens / slides / lane_changes / speed_groups / timing
 func _chart_list(key: String) -> Array:
 	var value: Variant = chart_info.get(key, [])
 	if typeof(value) == TYPE_ARRAY:
@@ -365,16 +427,11 @@ func _chart_list(key: String) -> Array:
 
 ## 清掉上一局的物件与飘字
 func _clear_objects() -> void:
+	_notes.clear()
 	for node in get_children():
-		if node is Note or node is HoldNote or node is ArcNote or node is SlideNote:
+		if node is Label3D and node.has_method("show_judgement"):
 			node.queue_free()
-		elif node is Label3D and node.has_method("show_judgement"):
-			node.queue_free()
-	# 活跃窗口调度表里都是上一局的物件，一起清掉
-	_activation_queue.clear()
-	_activation_index = 0
-	_activation_sorted = true
-	_pending_destroy.clear()
+	_popup_pool.clear()
 
 
 ## 歌曲开始时刻
@@ -399,76 +456,23 @@ func _song_has_ended() -> bool:
 
 ## 只有歌曲、谱面都结束，且全部物件完成判定后才允许结算。
 func _should_finish_run() -> bool:
-	return _chart_has_ended() and _song_has_ended() and not _has_unjudged_objects()
+	return _chart_has_ended() and _song_has_ended() and not _notes.has_unjudged()
 
 
-## 预先算好的活跃窗口调度：[[时刻, 物件], ...]，到点唤醒
-var _activation_queue: Array = []
-var _activation_index: int = 0
-var _activation_sorted: bool = true
-
-
-## 各物件在 _ready 里调用：登记自己的**激活时刻**。还没到就先 set_process(false)，
-## 到点由 _run_activation_queue 唤醒；激活之后物件一直跑到判定完成、自己登记销毁。
+## 各物件在 _ready 里调用：登记自己的激活时刻。还没到就先 set_process(false)，
+## 到点由 NoteScheduler 唤醒；激活之后物件一直跑到判定完成、自己登记销毁。
 ## 返回激活时刻（秒），仅供物件自己参考。
 func schedule_activation(obj, head_sec: float, tail_sec: float, plane_y: float) -> float:
 	var activation: float = VisibleWindow.activation_time(self, obj.speed_group,
 		head_sec, tail_sec, plane_y)
 	if song_position_sec < activation:
-		# 还没到激活时刻：连"显示"也一起关掉
-		obj.visible = false
-		obj.set_process(false)
-		_activation_queue.append([activation, obj])
-		_activation_sorted = false
+		_notes.enqueue_activation(activation, obj)
 	return activation
 
 
-# ---------------------------------------------------------------- 待销毁列表
-# 物件判定完成后调用 mark_for_destroy() 登记自己；主程序在**下一帧开头**统一销毁，
-# 这样销毁时机与帧循环解耦，卡顿把时钟拉跳时也不会漏掉。
-var _pending_destroy: Array = []
-
-
-## 物件判定完毕（不可能再产生判定）时登记销毁：立刻隐藏，下一帧开头真正释放
+## 物件判定完毕（不可能再产生判定）时登记销毁：立刻隐藏，下一帧开头真正释放。
 func mark_for_destroy(obj) -> void:
-	if obj == null or not is_instance_valid(obj):
-		return
-	if _pending_destroy.has(obj):
-		return
-	obj.visible = false
-	_pending_destroy.append(obj)
-
-
-## 每帧开头统一销毁上一帧登记的物件
-func _flush_destroy_queue() -> void:
-	if _pending_destroy.is_empty():
-		return
-	for obj in _pending_destroy:
-		if is_instance_valid(obj):
-			obj.queue_free()
-	_pending_destroy.clear()
-
-
-func _run_activation_queue() -> void:
-	if _activation_queue.is_empty():
-		return
-	if not _activation_sorted:
-		# 只排还没处理的那一段：前面已经唤醒过的条目不能再排回队首
-		if _activation_index > 0:
-			_activation_queue = _activation_queue.slice(_activation_index)
-			_activation_index = 0
-		_activation_queue.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
-		_activation_sorted = true
-	while _activation_index < _activation_queue.size() \
-			and float(_activation_queue[_activation_index][0]) <= song_position_sec:
-		var obj = _activation_queue[_activation_index][1]
-		_activation_index += 1
-		if is_instance_valid(obj):
-			obj.set_process(true)
-	if _activation_index >= _activation_queue.size():
-		_activation_queue.clear()
-		_activation_index = 0
-		_activation_sorted = true
+	_notes.mark_for_destroy(obj)
 
 
 ## 运行时加载外部音频：mp3 直接喂字节流，ogg/wav 用各自的 load_from_file
@@ -495,26 +499,30 @@ func _load_audio(path: String) -> AudioStream:
 	return null
 
 func _process(delta):
-	if mode != Mode.PLAYING or not is_playing:
+	if mode != Mode.PLAYING:
 		return
 	# 每帧开头先销毁上一帧判定完成、登记待销毁的物件
-	_flush_destroy_queue()
+	_notes.flush_destroyed()
 	
-	# 谱面时间 = 音频播放位置 − 谱面延迟。
-	# 音频延后启动期间，谱面先按 delta 推进。
-	# 音频结束后，时钟按 delta 继续推进 ——
+	# 谱面时间 = 音频播放位置 − 系统音频延迟（换算成谱面时间）。
+	# 谱面的 timing.offset_ms 已经在物件时间里，这里不再处理。
+	# 倍速练习时谱面时钟按 practice_rate 推进；音频延后启动期间也按同一倍率
+	# 推进谱面。音频结束后时钟继续按该倍率推进 ——
 	# 否则谱面比音频长时时钟会卡住，永远跑不到谱面结尾、进不了结算。
 	var waiting_for_audio := _audio_start_delay_remaining > 0.0
 	if waiting_for_audio:
 		_audio_start_delay_remaining = maxf(
-			0.0, _audio_start_delay_remaining - delta)
+			0.0, _audio_start_delay_remaining - delta * practice_rate)
 		if _audio_start_delay_remaining <= 0.0:
+			# 这一帧音频恢复播放：不能再按静默方式推进，否则谱面时钟会越过
+			# 50ms 的跟随容差，音频跟随从此失效。
+			waiting_for_audio = false
 			music_player.stream_paused = false
-			_audio_clock = -1.0
+			_audio_clock = -INF
 			_audio_stall = 0.0
 	var follow_audio := not _silent_clock and not waiting_for_audio
 	if follow_audio:
-		var playback: float = music_player.get_playback_position() - chart_delay_ms / 1000.0
+		var playback: float = music_player.get_playback_position() - chart_latency_sec
 		# 只在"音频确实在走、且没往回跳"时跟随它；否则视为音频已结束
 		if music_player.playing and playback + 0.05 >= song_position_sec:
 			if playback > _audio_clock + 1e-4:
@@ -530,9 +538,10 @@ func _process(delta):
 		else:
 			follow_audio = false
 	if _silent_clock or waiting_for_audio or not follow_audio:
-		song_position_sec += delta
+		song_position_sec += delta * practice_rate
 	# 时钟已定：锚定精确时间，本帧内派发的输入事件用它打时间戳
 	_anchor_clock()
+	_update_lane_layout(false)
 	# 歌曲与谱面都结束才进结算。谱面先结束时，音频继续播放；音频先结束时，
 	# 上面的静默推进逻辑让谱面时钟继续跑到结尾，因此两者先后顺序不影响条件。
 	if _should_finish_run():
@@ -543,23 +552,16 @@ func _process(delta):
 
 ## 每帧的输入侧工作：唤醒到点的物件 -> 维护按键时间线 -> 派发按键 / 鼠标 / 滑动
 func _pump_input() -> void:
-	_run_activation_queue()
+	_notes.run(song_position_sec)
 	for history in track_keys:
 		history.prune(song_position_sec)
 	_dispatch_presses()
-	_deliver_mouse_sample()
-	_dispatch_swipe()
-
-
-## 场上还有没有"没判完、也没登记销毁"的物件
-func _has_unjudged_objects() -> bool:
-	for i in get_child_count():
-		var node := get_child(i)
-		if node.has_method("is_judged") and not node.is_judged():
-			return true
-	return false
-
-
+	# 本帧的鼠标事件一次取走，空域采样与滑键派发共用同一条路径
+	var motion: PackedFloat64Array = sky_cursor.take_motion()
+	var now: float = song_position_sec
+	_deliver_mouse_sample(motion, _prev_mouse_time, now)
+	_dispatch_swipe(motion, _prev_mouse_time, now)
+	_prev_mouse_time = now
 
 
 # ---------------------------------------------------------------- 速度与位置
@@ -589,9 +591,6 @@ func _build_bar_lines():
 	bar_lines = BarLines.new()
 	bar_lines.timing = timing
 	bar_lines.span_ms = scroll_span_ms
-	bar_lines.spawn_z = NOTE_SPAWN_Z
-	bar_lines.lane_left = TrackGeometry.TRACKS_X[0] - 0.75
-	bar_lines.lane_right = TrackGeometry.TRACKS_X[TrackGeometry.LANE_COUNT - 1] + 0.75
 	add_child(bar_lines)
 
 ## 当前时刻到 judge_time，该速度组滚过的毫秒数。
@@ -645,11 +644,12 @@ func _build_notes():
 		# 多轨: [时刻, 起始轨, 结束轨, 速度组]
 		var note: Node3D
 		if entry.size() >= 4:
-			note = _spawner.spawn_note(entry[0], int(entry[1]), int(entry[2]),
+			note = _spawner.spawn_note(entry[0], float(entry[1]), float(entry[2]),
 				group_of(entry[3]))
 		else:
-			note = _spawner.spawn_note(entry[0], int(entry[1]), int(entry[1]),
+			note = _spawner.spawn_note(entry[0], float(entry[1]), float(entry[1]),
 				group_of(entry[2] if entry.size() > 2 else 0))
+		_notes.register(note)
 		judge_point_count += note.judgement_point_count()
 
 	var holds := _chart_list("holds")
@@ -660,29 +660,34 @@ func _build_notes():
 		# 多轨: [起始, 起始轨, 结束轨, 时长, 速度组]
 		var hold: Node3D
 		if entry.size() >= 5:
-			hold = _spawner.spawn_hold(entry[0], int(entry[1]), int(entry[2]), entry[3],
+			hold = _spawner.spawn_hold(entry[0], float(entry[1]), float(entry[2]), entry[3],
 				group_of(entry[4]), duration_orders[index])
 		else:
-			hold = _spawner.spawn_hold(entry[0], int(entry[1]), int(entry[1]), entry[2],
+			hold = _spawner.spawn_hold(entry[0], float(entry[1]), float(entry[1]), entry[2],
 				group_of(entry[3] if entry.size() > 3 else 0), duration_orders[index])
+		_notes.register(hold)
 		judge_point_count += hold.judgement_point_count()
 
 	for entry in _chart_list("regions"):
 		var arc := _spawner.spawn_arc(entry,
 			group_of(entry[3] if entry.size() > 3 else 0))
+		_notes.register(arc)
 		judge_point_count += arc.judgement_point_count()
 	for entry in _chart_list("forbiddens"):
 		var forbidden := _spawner.spawn_forbidden(entry,
 			group_of(entry[3] if entry.size() > 3 else 0))
+		_notes.register(forbidden)
 		judge_point_count += forbidden.judgement_point_count()
 	for entry in _chart_list("slides"):
 		var slide := _spawner.spawn_slide(entry,
 			group_of(entry[4] if entry.size() > 4 else 0))
+		_notes.register(slide)
 		judge_point_count += slide.judgement_point_count()
 	judge_point_count = maxi(1, judge_point_count)
 
 ## 某个平面在画面上"还能看到"的最近 z：投影正好落到画面下边界的 z。
-## 比它更靠近摄像机的部分一定在画面之外，可以裁掉。按 (平面高度, 窗口尺寸) 缓存。
+## 比它更靠近摄像机的部分一定在画面之外，可以裁掉。按 (平面高度, 窗口尺寸) 缓存；
+## 摄像机随后撤量变化时由 _apply_track_visuals() 清空缓存。
 func visible_z_near(plane_y: float = 0.0) -> float:
 	var viewport := get_viewport()
 	if viewport == null:
@@ -691,7 +696,6 @@ func visible_z_near(plane_y: float = 0.0) -> float:
 	var key := Vector3(plane_y, size.x, size.y)
 	if _z_near_cache.has(key):
 		return float(_z_near_cache[key])
-	var camera: Camera3D = $Camera3D
 	var low := 0.0
 	var high := maxf(1.0, camera.global_position.z - 0.2)
 	for i in range(32):
@@ -718,7 +722,7 @@ func in_view(z_min: float, z_max: float, plane_y: float = 0.0) -> bool:
 	return z_max >= NOTE_SPAWN_Z and z_min <= near_clip_z(plane_y)
 
 ## 所有物件共用的判定落地入口：更新统计、HUD 与飘字。
-func apply_judgement(verdict: String, position: Vector3 = Vector3.ZERO) -> void:
+func apply_judgement(verdict: String, popup_position: Vector3 = Vector3.ZERO) -> void:
 	if counts.has(verdict):
 		counts[verdict] = int(counts[verdict]) + 1
 	# 计分：只累加整数权重，
@@ -726,7 +730,7 @@ func apply_judgement(verdict: String, position: Vector3 = Vector3.ZERO) -> void:
 	score_units += int(SCORE_UNITS.get(verdict, 0))
 	score_display.scores = int(round(score_value()))
 	# --- 生成判定文本特效 ---
-	show_judgement_popup(verdict, position)
+	show_judgement_popup(verdict, popup_position)
 
 
 
@@ -747,34 +751,44 @@ func _anchor_clock() -> void:
 ## 帧内任意时刻的歌曲时刻 = 锚点 + 单调时钟外推。
 ## 输入事件在帧首派发，那一刻 song_position_sec 还是上一帧的值；用这个函数取
 ## "事件真正送达那一刻"的歌曲时间，使判定窗口大小与帧率解耦。
+## 倍速练习时真实时间要乘 practice_rate 才换算成谱面时间。
 ## 外推量同时受两个上界约束：固定安全阀与
 ## "上一帧时钟实际推进量" —— 后者保证结果永远落在时钟坐标系里，不会越过下一帧。
 func song_time_now() -> float:
 	if not _clock_anchor_valid:
 		return song_position_sec
 	var elapsed := float(Time.get_ticks_usec() - _clock_anchor_usec) * 1e-6
-	return _clock_anchor_sec + clampf(elapsed, 0.0, _clock_last_advance)
+	return _clock_anchor_sec + clampf(elapsed * practice_rate, 0.0, _clock_last_advance)
 
 
 func _input(event):
-	if mode != Mode.PLAYING or not is_playing:
+	if mode != Mode.PLAYING:
 		return
 	if autoplay:
 		return                       # 自动播放忽略一切输入
-	# 检查所有轨道的输入
-	for i in TrackGeometry.LANE_COUNT:
-		var action := "ground_track_" + str(i) + "_press"
+	# 鼠标移动由 SkyCursor 逐事件处理。这里只扫键盘动作，
+	# 免得高回报率鼠标把动作表重扫一遍。
+	if event is InputEventMouseMotion:
+		return
+	# 检查所有显示轨道的输入
+	for display_index in TrackGeometry.DISPLAY_LANE_COUNT:
+		var action: String = DISPLAY_ACTIONS[display_index]
 		if event.is_action_pressed(action):
 			# 长按判定需要完整的按下/松开时间线
 			# 时间戳用"精确歌曲时间"：事件在帧首派发，直接用 song_position_sec 会偏早一帧
 			var stamp := song_time_now()
-			track_keys[i].record(stamp, true)
+			track_keys[display_index].record(stamp, true)
+			# 临时轨道不存在时收到的按下只记录键盘状态，不参与判定
+			if TrackGeometry.is_temp_index(display_index) \
+					and not temp_lane_available_at(display_index, stamp):
+				continue
 			# 按下事件先攒起来，等 _process 里统一派发给物件
-			_pending_presses.append([stamp, i])
-			_set_track_light(i, true)          # 按键指示：点亮这条轨道
+			_pending_presses.append([stamp, display_index])
+			_set_track_light(display_index, true)   # 按键指示：点亮这条轨道
 		elif event.is_action_released(action):
-			track_keys[i].record(song_time_now(), false)
-			_set_track_light(i, false)
+			# 抬起始终记录：淡出前按下的键要能正常清掉按住状态。
+			track_keys[display_index].record(song_time_now(), false)
+			_set_track_light(display_index, false)
 
 
 ## 某条轨道的按键时间线
@@ -782,24 +796,62 @@ func track_history(track: int) -> StateTimeline:
 	return track_keys[track]
 
 
-# --- 按键指示：每条轨道一个半透明冷白的副本 ---
-var _track_lights: Array = []
-
-
-## 点亮 / 熄灭某条轨道的按键指示
-func _set_track_light(track: int, on: bool) -> void:
-	if track < 0 or track >= _track_lights.size():
-		return
-	var light = _track_lights[track]
-	if is_instance_valid(light):
-		light.visible = on
+# --- 按键指示：节点收集与点亮由 TrackView 负责 ---
+## 点亮 / 熄灭某条显示轨道的按键指示。
+func _set_track_light(display_index: int, on: bool) -> void:
+	_track_view.set_light(display_index, on)
 
 
 ## 全部熄灭
 func _clear_track_lights() -> void:
-	for light in _track_lights:
-		if is_instance_valid(light):
-			light.visible = false
+	_track_view.clear_lights()
+
+
+## 指定谱面时刻临时轨道是否可用：淡入、淡出过程中与完全出现时都可用。
+## 输入事件按事件时刻判断，避免帧首派发时读到上一帧的存在度。
+func temp_lane_available_at(display_index: int, seconds: float) -> bool:
+	return TrackGeometry.is_temp_index(display_index) \
+		and lane_presence_at(seconds) > TrackGeometry.TEMP_LANE_EPSILON
+
+
+## 指定谱面时刻的临时轨道存在度：0 = 完全不存在，1 = 完全出现。
+func lane_presence_at(seconds: float) -> float:
+	if lane_changes == null:
+		return 0.0
+	return TrackGeometry.clamp_presence(lane_changes.presence_at(seconds))
+
+
+## 按当前歌曲时刻更新临时轨道存在度；存在度变化时递增布局版本，
+## 让已经生成的按键分片跟着中间四条轨道一起收拢 / 展开。
+func _update_lane_layout(force: bool) -> void:
+	var presence := lane_presence_at(song_position_sec)
+	var changed := absf(presence - lane_presence) > 1e-6
+	if not force and not changed:
+		return
+	lane_presence = presence
+	if changed:
+		lane_layout_revision += 1
+	_apply_track_visuals()
+
+
+## 按当前存在度重新摆放轨道面板、判定线与摄像头。
+## 摄像头后撤时近端裁剪缓存随之作废。
+func _apply_track_visuals() -> void:
+	_sky_scale = TrackGeometry.board_width_scale(lane_presence)
+	if _track_view.apply(lane_presence):
+		_z_near_cache.clear()
+
+
+## 天空合法区相对基础值的比例：临时轨道出现时与轨道总宽度同比放大。
+func sky_scale() -> float:
+	return _sky_scale
+
+
+## 光标在当前天空合法区里的谱面横坐标。
+## 输入层把合法区映射为 0..1，再线性换算到谱面范围；
+## 临时轨道只改变世界坐标的映射，不改变这里的谱面坐标。
+func sky_cursor_x() -> float:
+	return sky_cursor.judge_chart_x()
 
 
 ## 给每个物件发一个错开的相位：
@@ -814,46 +866,74 @@ func view_phase() -> int:
 ## 本帧要不要重算这个物件的位置/可见性：
 ## 可见中 -> 每帧都算；不可见 -> 每 VIEW_UPDATE_STRIDE 帧算一次。
 ##
-func view_due(is_visible: bool, phase: int) -> bool:
-	if is_visible:
+func view_due(shown: bool, phase: int) -> bool:
+	if shown:
 		return true
 	return (Engine.get_process_frames() + phase) % VIEW_UPDATE_STRIDE == 0
 
 
-# --- 鼠标采样：每帧采一次光标位置，交给空域/禁区写进状态时间线 ---
-## 鼠标状态使用逐帧采样。逻辑迭代率可达上千 Hz，
-## 一帧内的位移远小于判定带宽度，线性插值没有实际收益。
-func _deliver_mouse_sample() -> void:
-	var cursor_x: float = sky_cursor.position.x
-	var now: float = song_position_sec
-	for i in get_child_count():
-		var node := get_child(i)
-		if node is ArcNote and node.is_processing():
-			node.sample_mouse(now, cursor_x)
+# --- 鼠标采样：把本帧的事件路径还原成帧内多个子样本，交给空域 / 禁区 ---
+## 鼠标事件在帧首被批量派发，物理上却发生在上一帧的时间里。
+## 这里把本帧的每个事件按序号均匀铺到 [t0, t1] 上：
+## 位置是真实的，时刻是按事件顺序估计的 —— Godot 的输入事件不带时间戳，
+## 帧内采样能拿到的最细粒度也就是事件之间。
+## 上一帧的时间基准：本帧事件铺在它到 song_position_sec 之间。
+var _prev_mouse_time: float = 0.0
+## 开局 / 恢复后的第一帧不派发滑动：捕获鼠标时指针会重新居中，
+## 这一帧的位移可能包含一次与玩家操作无关的跳变。
+var _skip_swipe_frame: bool = false
 
 
-## 本帧光标的横向移动 = 一次滑动；派发给所有"滑动区间与滑键区域相交"的滑键。
-## 任意幅度都算，一次滑动可以同时命中多个滑键。
-var _last_cursor_x: float = 0.0
-var _cursor_ready: bool = false
-
-func _dispatch_swipe() -> void:
-	var cursor_x: float = sky_cursor.position.x
-	if not _cursor_ready:
-		_cursor_ready = true
-		_last_cursor_x = cursor_x
+func _deliver_mouse_sample(motion: PackedFloat64Array, t0: float, t1: float) -> void:
+	var count: int = motion.size() - 1
+	if count <= 0:
 		return
-	if absf(cursor_x - _last_cursor_x) <= 1e-9:
-		return                                   # 本帧没有横向移动
-	var from_x := _last_cursor_x
-	_last_cursor_x = cursor_x
-	var low: float = minf(from_x, cursor_x)
-	var high: float = maxf(from_x, cursor_x)
-	# 用下标遍历，避免每帧 get_children() 复制一份完整子节点数组
-	for i in get_child_count():
-		var node := get_child(i)
-		if node is SlideNote and not node.is_judged() and node.region_intersects(low, high):
-			node.on_swipe(from_x, cursor_x, song_position_sec)
+	# 先筛出本帧可采样的空域 / 禁区，避免对全部活动物件重复做类型判断
+	var arcs: Array = []
+	for node in _notes.live():
+		if node is ArcNote and node.is_processing():
+			arcs.append(node)
+	if arcs.is_empty():
+		return
+	var start: float = minf(t0, t1)
+	for node in arcs:
+		# 基准点也采一次：本帧才激活的物件由此拿到第一个状态
+		node.sample_mouse(start, float(motion[0]))
+		for i in count:
+			node.sample_mouse(lerpf(start, t1, float(i + 1) / float(count)),
+				float(motion[i + 1]))
+
+
+## 本帧的每一段横向移动 = 一次滑动；逐事件派发给所有"滑动区间与滑键区域相交"的滑键。
+## 任意幅度都算，一次滑动可以同时命中多个滑键。
+## 按事件派发可以保住帧内的方向反转：整帧净位移可能是 0。
+func _dispatch_swipe(motion: PackedFloat64Array, t0: float, t1: float) -> void:
+	if _skip_swipe_frame:
+		_skip_swipe_frame = false
+		return
+	var count: int = motion.size() - 1
+	if count <= 0:
+		return
+	var slides: Array = []
+	for node in _notes.live():
+		if node is SlideNote and not node.is_judged():
+			slides.append(node)
+	if slides.is_empty():
+		return
+	var start: float = minf(t0, t1)
+	for i in count:
+		var from_x: float = float(motion[i])
+		var to_x: float = float(motion[i + 1])
+		if absf(to_x - from_x) <= 1e-9:
+			continue
+		var low: float = minf(from_x, to_x)
+		var high: float = maxf(from_x, to_x)
+		var stamp: float = lerpf(start, t1, float(i + 1) / float(count))
+		for node in slides:
+			if node.is_judged():
+				continue
+			if node.region_intersects(low, high):
+				node.on_swipe(from_x, to_x, stamp)
 
 
 ## 判定点（tick）时刻表 —— 与原版 `LogicalNotePlayer._pb` 的生成规则一致：
@@ -884,37 +964,62 @@ func judgement_ticks(head_sec: float, tail_sec: float) -> Array:
 	return out
 
 
-## 归一化横向余量（原版 0.02）换算到播放器的世界坐标
+## 归一化横向余量（原版 0.02）换算到播放器的世界坐标。
+## 合法区随轨道总宽度放大，余量按同一比例换算。
 func sky_margin_world() -> float:
-	return SKY_MARGIN_NORM * (TrackGeometry.SKY_MAX_X - TrackGeometry.SKY_MIN_X)
+	return SKY_MARGIN_NORM * (TrackGeometry.SKY_MAX_X - TrackGeometry.SKY_MIN_X) \
+		* _sky_scale
 
 
 ## 当前分数：由整数权重与各档数量一次算出
-##  分数 = 1e8 × (2·Exact+ + 2·Exact + 1·Near) / (2·判定点) + Exact+ 个数
+##  基础分 = 1e8 × (2·Exact+ + 2·Exact + 1·Near) / (2·判定点) + Exact+ 个数
+##  最终分 = 基础分 × 倍速练习倍率^0.6
 func score_value() -> float:
 	var denominator := 2.0 * float(maxi(1, judge_point_count))
-	return TOTAL_SCORE * float(score_units) / denominator + float(int(counts.get("Exact+", 0)))
+	var base := TOTAL_SCORE * float(score_units) / denominator \
+		+ float(int(counts.get("Exact+", 0)))
+	return base * pow(practice_rate, PRACTICE_SCORE_EXPONENT)
 
 
-## 判定飘字
-func show_judgement_popup(judgement: String, position: Vector3) -> void:
-	var judgement_instance = JUDGEMENT_DISPLAY_SCENE.instantiate()
-	judgement_instance.position = position
+## 判定飘字：从池里取一个节点，没有就新建；动画结束后由回调收回。
+func show_judgement_popup(judgement: String, popup_position: Vector3) -> void:
+	var display_color := Color.WHITE
+	var text := judgement
 	# 自动播放：飘字统一显示 autoplay
 	if autoplay:
-		add_child(judgement_instance)
-		judgement_instance.show_judgement("autoplay", Color.WHITE)
-		return
-	var display_color := Color.WHITE
-	match judgement:
-		"Exact+":
-			display_color = Color.CYAN
-		"Exact":
-			display_color = Color.DARK_BLUE
-		"Near":
-			display_color = Color.LEMON_CHIFFON
-	add_child(judgement_instance)
-	judgement_instance.show_judgement(judgement, display_color)
+		text = "autoplay"
+	else:
+		match judgement:
+			"Exact+":
+				display_color = Color.CYAN
+			"Exact":
+				display_color = Color.DARK_BLUE
+			"Near":
+				display_color = Color.LEMON_CHIFFON
+	var popup = _take_popup()
+	popup.position = popup_position
+	popup.show_judgement(text, display_color)
+
+
+## 取一个可复用的飘字节点；池空时新建并接上回收信号。
+func _take_popup():
+	while not _popup_pool.is_empty():
+		var pooled = _popup_pool.pop_back()
+		if is_instance_valid(pooled):
+			return pooled
+	var popup = JUDGEMENT_DISPLAY_SCENE.instantiate()
+	add_child(popup)
+	popup.finished.connect(_on_popup_finished)
+	return popup
+
+
+## 飘字动画结束：隐藏后收回池里，等下一次判定复用。
+func _on_popup_finished(popup) -> void:
+	if is_instance_valid(popup):
+		popup.visible = false
+		_popup_pool.append(popup)
+
+
 ## 单键命中判定。
 ## 把本帧收到的键盘按下事件派发给"范围内最近的、还没判定过、也还没接收过其它事件的
 ## 单键 / 长按开头"。一次按下只由一个物件消费；物件收到后由自己的判定器给档位。
@@ -928,9 +1033,8 @@ func _dispatch_presses() -> void:
 		var track: int = press[1]
 		var best = null
 		var best_diff: float = INF
-		for i in get_child_count():
-			var node := get_child(i)
-			if not node.has_method("on_press"):
+		for node in _notes.live():
+			if not (node is Note) and not (node is HoldNote):
 				continue
 			# 已判定或已接收其它事件的物件跳过
 			if node.is_judged() or not node.accepts_press():

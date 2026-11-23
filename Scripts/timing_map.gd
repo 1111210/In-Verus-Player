@@ -7,13 +7,15 @@ extends RefCounted
 ## * **每逢 BPM 变更一定新开一小节**：变更点本身就是小节线，上一段末尾的
 ##  不完整小节按一整节计；
 ## * 每小节拍数填 0 表示该段**关闭小节线**
+## * 段起点已经是歌曲秒：谱面的 audio offset 由 ChartLoader 折算进去，
+## 所以第一段不一定从 0 秒开始，这里原样保留 —— 挪动它会让小节线整体偏离物件
 ##
 ##
 ## 播放器的时间轴是秒，所以这里直接以秒为基准。
 
 const INF := 1e30
 
-# [[start_sec, bpm, beats_per_bar], ...]，按 start_sec 升序，第一段从 0 秒开始
+# [[start_sec, bpm, beats_per_bar], ...]，按 start_sec 升序，起点含谱面 audio offset
 var segments: Array = []
 
 # 每段起点对应的**累计拍数**
@@ -28,10 +30,10 @@ func set_segments(raw: Array) -> void:
 	var cleaned: Array = []
 	for item in raw:
 		if item is Array and item.size() >= 2:
-			cleaned.append([maxf(0.0, float(item[0])), maxf(1e-6, float(item[1])), int(item[2]) if item.size() > 2 else 4])
+			cleaned.append([float(item[0]), maxf(1e-6, float(item[1])), int(item[2]) if item.size() > 2 else 4])
 		elif item is Dictionary:
 			cleaned.append([
-				maxf(0.0, float(item.get("start_sec", item.get("start_beat", 0.0)))),
+				float(item.get("start_sec", item.get("start_beat", 0.0))),
 				maxf(1e-6, float(item.get("bpm", 120.0))),
 				int(item.get("beats_per_bar", 4)),
 			])
@@ -44,8 +46,8 @@ func set_segments(raw: Array) -> void:
 			unique[-1] = seg
 		else:
 			unique.append(seg)
-	# 第一段挪到第 0 秒
-	unique[0] = [0.0, float(unique[0][1]), int(unique[0][2])]
+	# 第一段保留自己的生效时刻：它带着谱面的 audio offset，
+	# 挪到 0 秒会让小节线整体偏离物件
 	segments = unique
 	_rebuild_caches()
 

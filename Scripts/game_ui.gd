@@ -5,7 +5,8 @@ extends CanvasLayer
 ## 逻辑通过信号交给 GameMain，UI 自己不知道谱面怎么打。
 
 signal chart_selected(path: String)
-signal start_pressed(chart_delay_ms: float, speed: float)
+signal start_pressed(chart_delay_ms: float, speed: float, practice_rate: float,
+		mouse_sensitivity: float)
 signal retry_pressed()
 signal menu_pressed()
 signal pause_requested()
@@ -13,6 +14,10 @@ signal resume_requested()
 signal resume_countdown_finished()
 
 const PANEL_WIDTH := 560.0
+# 倍速练习：0.1x ~ 3.0x，允许两位小数
+const PRACTICE_RATE_MIN := 0.1
+const PRACTICE_RATE_MAX := 3.0
+const PRACTICE_RATE_STEP := 0.01
 # 结算界面里判定数量的显示顺序
 const COUNT_ORDER := ["Exact+", "Exact", "Near", "Break"]
 
@@ -22,10 +27,13 @@ var _pause_panel: PanelContainer
 var _result_panel: PanelContainer
 var _chart_delay_input: SpinBox
 var _speed_input: SpinBox
+var _practice_rate_input: SpinBox
+var _mouse_sensitivity_input: LineEdit
 var _autoplay_check: CheckBox
 var _start_button: Button
 var _hint_label: Label
 var _result_score: Label
+var _result_rate: Label
 var _result_meta: Label
 # 每种判定各一行
 var _result_rows: Dictionary = {}
@@ -102,7 +110,8 @@ func is_resume_counting_down() -> bool:
 
 
 func show_result(score: int, counts: Dictionary, note_count: int,
-		autoplay: bool = false, judge_points: int = 0) -> void:
+		autoplay: bool = false, judge_points: int = 0,
+		rate: float = 1.0) -> void:
 	_cancel_resume_countdown()
 	_root.visible = true
 	_start_panel.visible = false
@@ -110,6 +119,7 @@ func show_result(score: int, counts: Dictionary, note_count: int,
 	_result_panel.visible = true
 	# 自动播放时仅 Exact+ 显示实际数量，其余判定显示 autoplay。
 	_result_score.text = "分数  %d" % score
+	_result_rate.text = "倍率  %.2f×" % rate
 	# 「物件」是谱面里的物件个数；「判定点」是各档判定的总数。
 	_result_meta.text = "物件 %d ・ 判定点 %d" % [note_count, judge_points]
 	for verdict in COUNT_ORDER:
@@ -138,6 +148,32 @@ func chart_delay_ms() -> float:
 
 func speed_multiplier() -> float:
 	return float(_speed_input.value)
+
+
+func practice_rate() -> float:
+	return float(_practice_rate_input.value)
+
+
+## 鼠标灵敏度：输入框内容必须是有限正浮点数，非法时返回 -1。
+## 不做范围限制，任何大于 0 的值都按原样使用。
+func mouse_sensitivity() -> float:
+	var text: String = _mouse_sensitivity_input.text.strip_edges()
+	if not text.is_valid_float():
+		return -1.0
+	var value: float = text.to_float()
+	if not is_finite(value) or value <= 0.0:
+		return -1.0
+	return value
+
+
+## 开始前校验鼠标灵敏度：非法时留在菜单并提示，不擅自改成默认值。
+func _request_start() -> void:
+	var sensitivity: float = mouse_sensitivity()
+	if sensitivity <= 0.0:
+		set_hint("鼠标灵敏度必须是正数。")
+		return
+	set_hint("")
+	start_pressed.emit(chart_delay_ms(), speed_multiplier(), practice_rate(), sensitivity)
 
 
 func autoplay_enabled() -> bool:
@@ -216,7 +252,7 @@ func _build_start_panel() -> void:
 	_chart_delay_input.step = 10
 	_chart_delay_input.value = 0
 	_chart_delay_input.suffix = " ms"
-	_row(box, "谱面延迟", _chart_delay_input)
+	_row(box, "音频延迟", _chart_delay_input)
 
 	_speed_input = SpinBox.new()
 	_speed_input.min_value = 0.1
@@ -226,6 +262,21 @@ func _build_start_panel() -> void:
 	_speed_input.suffix = " ×"
 	_row(box, "基本流速", _speed_input)
 
+	_practice_rate_input = SpinBox.new()
+	_practice_rate_input.min_value = PRACTICE_RATE_MIN
+	_practice_rate_input.max_value = PRACTICE_RATE_MAX
+	_practice_rate_input.step = PRACTICE_RATE_STEP
+	_practice_rate_input.value = 1.0
+	_practice_rate_input.suffix = " ×"
+	_row(box, "倍速练习", _practice_rate_input)
+
+	# 任意正浮点数：用文本框输入，避免被步长与上下限改写
+	_mouse_sensitivity_input = LineEdit.new()
+	_mouse_sensitivity_input.text = "1"
+	_mouse_sensitivity_input.placeholder_text = "1"
+	_mouse_sensitivity_input.tooltip_text = "任意正浮点数，1 为默认手感"
+	_row(box, "鼠标灵敏度", _mouse_sensitivity_input)
+
 	_autoplay_check = CheckBox.new()
 	_autoplay_check.text = "自动播放"
 	box.add_child(_autoplay_check)
@@ -233,8 +284,7 @@ func _build_start_panel() -> void:
 	_start_button = Button.new()
 	_start_button.text = "开始游戏"
 	_start_button.disabled = true
-	_start_button.pressed.connect(
-		func(): start_pressed.emit(chart_delay_ms(), speed_multiplier()))
+	_start_button.pressed.connect(_request_start)
 	box.add_child(_start_button)
 
 	var quit_button := Button.new()
@@ -278,6 +328,8 @@ func _build_result_panel() -> void:
 	box.add_child(_title("结算", 40))
 	_result_score = _title("分数  0", 32)
 	box.add_child(_result_score)
+	_result_rate = _title("倍率  1.00×", 16)
+	box.add_child(_result_rate)
 	_result_meta = _title("物量 0", 14)
 	box.add_child(_result_meta)
 

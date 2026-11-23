@@ -16,9 +16,9 @@ func _init(game: Node3D) -> void:
 	_game = game
 
 
-func spawn_note(time: float, lane_start: int, lane_end: int = -1,
+func spawn_note(time: float, lane_start: float, lane_end: float = -1.0,
 		group: SpeedGroup = null) -> Node3D:
-	if lane_end < 0:
+	if lane_end < 0.0:
 		lane_end = lane_start
 	var instance := NOTE_SCENE.instantiate()
 	instance.target_time = time
@@ -32,7 +32,7 @@ func spawn_note(time: float, lane_start: int, lane_end: int = -1,
 	return instance
 
 
-func spawn_hold(start_time: float, lane_start: int, lane_end: int, duration: float,
+func spawn_hold(start_time: float, lane_start: float, lane_end: float, duration: float,
 		group: SpeedGroup = null, duration_order: Vector2i = Vector2i.ZERO) -> Node3D:
 	var instance := HOLD_NOTE_SCENE.instantiate()
 	instance.lane_start = lane_start

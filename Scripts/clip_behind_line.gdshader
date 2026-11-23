@@ -12,13 +12,19 @@ render_mode blend_mix, cull_disabled, unshaded, depth_draw_opaque;
 //  * 迟按窗口内的物件可以越过判定线。
 // 各物件把当前时刻写入 now_norm，顶点色编码该顶点的采样时刻；
 // 着色器丢弃 now_norm 之前已经过去的片元。
+//
+// 空域 / 禁区另外把 B 通道当作"边线"标记（draw_edges 打开时生效）：
+// 被标记的片元按不透明画，颜色仍取 tint 的 RGB，用来勾出飘带的左右边界。
 uniform vec4 tint : source_color = vec4(0.7, 0.4, 0.7, 0.3);
-uniform float far_z = -50.0;
+// 远端裁剪阈值：轨道最远端（物件出现的位置）
+uniform float far_z = -45.0;
 // 近端裁剪阈值。脚本写入之前用 3.0 兜底：比镜头还靠后，等于不裁。
 uniform float near_z = 3.0;
 // 按顶点时刻裁剪：顶点色 R = 高 8 位、G = 低 8 位。
 // < 0 = 不做时间裁剪。
 uniform float now_norm = -1.0;
+// 顶点色 B > 0.5 的片元是否按不透明边线绘制
+uniform bool draw_edges = false;
 
 void fragment() {
 	float world_z = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).z;
@@ -32,5 +38,9 @@ void fragment() {
 		}
 	}
 	ALBEDO = tint.rgb;
-	ALPHA = tint.a;
+	if (draw_edges && COLOR.b > 0.5) {
+		ALPHA = 1.0;
+	} else {
+		ALPHA = tint.a;
+	}
 }
