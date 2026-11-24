@@ -4,13 +4,13 @@ shader_type spatial;
 render_mode blend_mix, unshaded;
 
 // 滑键的渐变透明度：
-//  * 指向滑动方向的一端（楔形的厚端）保持滑键原本的透明度；
+//  * 指向滑动方向的一端（楔形的厚端）完全不透明；
 //  * 越往另一端越透明，而且是淡出式：靠近厚端透明度升得快，尾端趋于平缓；
-//  * 尾端的透明度比空域 / 禁区的填充更高。
+//  * 尾端透明度为 0.25，比空域 / 禁区的填充更透明。
 // head_sign = +1 表示厚端在 +x（右滑），-1 表示厚端在 -x（左滑）。
 // 滑键不画边线：这里只改填充透明度。
-uniform vec4 tint : source_color = vec4(1.0, 0.86, 0.25, 0.55);
-uniform float tail_alpha = 0.12;
+uniform vec4 tint : source_color = vec4(1.0, 0.86, 0.25, 1.0);
+uniform float tail_alpha = 0.25;
 uniform float head_sign = 1.0;
 // 淡出曲线：1 - (1 - t)^FADE_POWER，越大越集中在靠近厚端的一段
 const float FADE_POWER = 3.0;

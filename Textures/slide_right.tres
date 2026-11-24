@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" uid="uid://cyyuyre0qih84" path="res://Scripts/slide_gradient.gdshader" id="1_shader"]
+
+[resource]
+shader = ExtResource("1_shader")
+shader_parameter/tint = Color(0.35, 1, 0.45, 1)
+shader_parameter/tail_alpha = 0.25
+shader_parameter/head_sign = 1.0

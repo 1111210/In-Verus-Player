@@ -8,16 +8,13 @@ extends Node3D
 ## **反向滑动不成立**：滑动方向必须与谱面 direction 一致。
 ##
 ## 外观：场景里备了两个楔形，只显示需要的那一个——
-##  * 楔形「薄端 → 厚端」的方向就是滑动方向，所以不需要用负缩放去镜像
-##
-##  * 左滑= 半透明黄，右滑= 半透明绿。
+## 楔形「薄端 → 厚端」的方向就是滑动方向，所以不需要用负缩放去镜像。
+## 左滑黄、右滑绿；厚端完全不透明，向尾端按同一条曲线淡出到 0.25。
+## 两个方向各有一份共享材质，所有同向滑键复用同一份资源，
+## 见 Textures/slide_left.tres 与 Textures/slide_right.tres。
 
-## 左滑 / 右滑的配色
-const COLOR_LEFT := Color(1.0, 0.86, 0.25, 0.55)
-const COLOR_RIGHT := Color(0.35, 1.0, 0.45, 0.55)
-## 渐变透明度：厚端保持配色本身的透明度，尾端淡出到比空域 / 禁区更透明
-const TAIL_ALPHA := 0.12
-const SLIDE_SHADER: Shader = preload("res://Scripts/slide_gradient.gdshader")
+const MATERIAL_LEFT: ShaderMaterial = preload("res://Textures/slide_left.tres")
+const MATERIAL_RIGHT: ShaderMaterial = preload("res://Textures/slide_right.tres")
 
 @onready var mesh_left: MeshInstance3D = $MeshLeft
 @onready var mesh_right: MeshInstance3D = $MeshRight
@@ -41,18 +38,13 @@ func _ready():
 	var game = get_parent()
 	_view_phase = game.view_phase()
 	game.schedule_activation(self, target_time, target_time, TrackGeometry.SKY_PLANE_Y)
-	# 按方向只显示一个楔形：左滑 = 半透明黄，右滑 = 半透明绿
+	# 按方向只显示一个楔形：左滑黄、右滑绿
 	var is_left: bool = direction < 0
 	var mesh: MeshInstance3D = mesh_left if is_left else mesh_right
 	mesh_left.visible = is_left
 	mesh_right.visible = not is_left
-	var mat := ShaderMaterial.new()
-	mat.shader = SLIDE_SHADER
-	mat.set_shader_parameter("tint", COLOR_LEFT if is_left else COLOR_RIGHT)
-	mat.set_shader_parameter("tail_alpha", TAIL_ALPHA)
-	# 厚端指向滑动方向：左滑在 -x，右滑在 +x
-	mat.set_shader_parameter("head_sign", -1.0 if is_left else 1.0)
-	# 滑键是最上层物件
+	var mat: ShaderMaterial = MATERIAL_LEFT if is_left else MATERIAL_RIGHT
+	# 绘制层级仍由 DrawOrder 统一决定；材质本身按方向共享
 	mat.render_priority = DrawOrder.layer_priority(DrawOrder.LAYER_SLIDE)
 	mesh.material_override = mat
 	# 区域由摆放时的 x 与 scale.x决定（都是未缩放的谱面坐标）
