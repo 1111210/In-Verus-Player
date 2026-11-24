@@ -27,8 +27,9 @@ var sky_left: float = -3.325
 var sky_right: float = 3.325
 # 空域/禁区边界的采样点数
 const REGION_SAMPLES := 9
-# 滑键区域的最小宽度：编辑器里 x_start == x_end 时也要有个可扫过的范围
-const SLIDE_MIN_WIDTH := 0.15
+# 滑键的最小跨度：只在谱面的起止位置重合时补上，数值与编辑器的 MIN_SLIDE_SPAN 一致。
+# 有明确跨度的滑键一律按谱面原值使用；把它撑宽会让首尾相接的窄滑键互相重叠。
+const SLIDE_MIN_SPAN := 0.06
 
 var last_error: String = ""
 
@@ -248,13 +249,18 @@ func _slide(raw: Dictionary, converter, group: int) -> Array:
 	var beat := float(raw.get("beat", 0.0))
 	var x_start := float(raw.get("x_start", 0.0))
 	var x_end := float(raw.get("x_end", x_start))
+	var span := absf(x_end - x_start)
+	if span < 1e-6:
+		# 起止重合：最小跨度补在三角形较矮的一端，厚端留在谱面给出的横坐标上。
+		# 退化滑键按向右处理，楔形的厚端在 +x，因此向左侧补出尾端。
+		span = SLIDE_MIN_SPAN
+		x_start -= span
 	var center := (x_start + x_end) * 0.5
-	var width: float = maxf(absf(x_end - x_start), SLIDE_MIN_WIDTH)
 	var direction: int = 1 if x_end >= x_start else -1
 	return [
 		converter.beat_to_sec(beat),
 		sky_x(center),
-		width * (sky_right - sky_left),
+		span * (sky_right - sky_left),
 		direction,
 		group,
 	]
