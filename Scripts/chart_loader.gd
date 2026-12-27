@@ -1,6 +1,9 @@
 class_name ChartLoader
 extends RefCounted
 
+const TIME_UNITS = preload("res://Scripts/time_units.gd")
+const CHART_TIME_CONVERTER = preload("res://Scripts/chart_time_converter.gd")
+
 ## 谱面加载：把**编辑器导出的 JSON** 转成播放器内部使用的数组格式。
 ##
 ## 两边的差异与换算：
@@ -16,6 +19,9 @@ extends RefCounted
 ##  1.5 / 2.5 / 3.5 为中间三条临时轨道。轨道数改变事件同样从拍换算成秒。
 ##  * 编辑器的 timing.offset_ms 是音频流内的偏移，直接算进物件时间；
 ##  倍速播放时它在音频源时间上不变，真实耗时自然按倍速缩短。
+##  * 开始时刻为负数的物件不进入播放器；物件数与判定点统计都只看有效物件。
+##  * BPM 与各速度组的负时刻定义只用于确定 0 时刻的初始值，更早的分段
+##  不进入播放器；轨道数改变保留负时刻事件，因为它们决定初始轨道布局。
 
 const EASE_LINEAR := "linear"
 const EASE_IN := "ease_in"
@@ -23,13 +29,15 @@ const EASE_OUT := "ease_out"
 
 # 编辑器合法区对应的播放器世界坐标范围 = 鼠标可达范围。
 # GameMain 会用 TrackGeometry 的天空合法区覆盖这两个值，保证两边永远一致。
-var sky_left: float = -3.325
-var sky_right: float = 3.325
+var sky_left: float = TrackGeometry.SKY_MIN_X
+var sky_right: float = TrackGeometry.SKY_MAX_X
 # 空域/禁区边界的采样点数
 const REGION_SAMPLES := 9
 # 滑键的最小跨度：只在谱面的起止位置重合时补上，数值与编辑器的 MIN_SLIDE_SPAN 一致。
 # 有明确跨度的滑键一律按谱面原值使用；把它撑宽会让首尾相接的窄滑键互相重叠。
 const SLIDE_MIN_SPAN := 0.06
+# 物件开始时刻的浮点比较容差，单位秒。
+const OBJECT_START_EPS := TIME_UNITS.EPS_SEC
 
 var last_error: String = ""
 
@@ -70,7 +78,7 @@ func parse(data: Dictionary, base_dir: String = "") -> Dictionary:
 	if notes.is_empty():
 		last_error = "谱面里没有物件（lanes / mouse 都是空的）"
 	var timing_data: Dictionary = data.get("timing", {})
-	var converter := _TimeConverter.new()
+	var converter = CHART_TIME_CONVERTER.new()
 	# 主字段为 bpm_segments，同时接受别名 segments。
 	var bpm_rows: Variant = timing_data.get("bpm_segments", timing_data.get("segments", []))
 	converter.setup(bpm_rows, float(timing_data.get("offset_ms", 0.0)))
@@ -109,6 +117,8 @@ func parse(data: Dictionary, base_dir: String = "") -> Dictionary:
 					lane_end = swapped
 				var head: float = converter.beat_to_sec(float(raw.get("beat_start", 0.0)))
 				var tail: float = converter.beat_to_sec(float(raw.get("beat_end", raw.get("beat_start", 0.0))))
+				if head < -OBJECT_START_EPS:
+					continue
 				if tail - head > 1e-4:
 					out["holds"].append([head, lane_start, lane_end, tail - head, group])
 				else:
@@ -117,10 +127,14 @@ func parse(data: Dictionary, base_dir: String = "") -> Dictionary:
 				var region := _region(raw, converter, group)
 				if region.is_empty():
 					skipped += 1
+				elif float(region[0]) < -OBJECT_START_EPS:
+					continue
 				else:
 					out["regions" if kind == "region" else "forbiddens"].append(region)
 			"slide":
-				out["slides"].append(_slide(raw, converter, group))
+				var slide := _slide(raw, converter, group)
+				if float(slide[0]) >= -OBJECT_START_EPS:
+					out["slides"].append(slide)
 			_:
 				skipped += 1
 	if skipped > 0:
@@ -153,6 +167,7 @@ func _speed_groups(raw_groups: Variant, converter) -> Array:
 					float(seg.get("multiplier", 1.0))])
 		if segments.is_empty():
 			segments = [[0.0, 1.0]]
+		segments = SpeedGroup.normalized_segments(segments)
 		out.append({
 			"id": int(raw.get("id", 0)),
 			"name": str(raw.get("name", "")),
@@ -311,54 +326,3 @@ func _last_time(chart: Dictionary) -> float:
 	for entry in chart["slides"]:
 		last = maxf(last, float(entry[0]))
 	return last
-
-
-## 拍 <-> 秒 换算
-class _TimeConverter extends RefCounted:
-	var _beats: PackedFloat64Array = PackedFloat64Array()   # 每段起点累计秒
-	var _bpms: PackedFloat64Array = PackedFloat64Array()
-	var _start_beats: PackedFloat64Array = PackedFloat64Array()
-	var _bars: PackedInt32Array = PackedInt32Array()
-	var offset_sec: float = 0.0
-	var broken := false
-
-	func setup(rows: Variant, offset_ms: float) -> void:
-		offset_sec = offset_ms / 1000.0
-		var cleaned: Array = []
-		if typeof(rows) == TYPE_ARRAY:
-			for row in rows:
-				if typeof(row) == TYPE_DICTIONARY:
-					cleaned.append([
-						float(row.get("start_beat", 0.0)),
-						maxf(1e-6, float(row.get("bpm", 120.0))),
-						int(row.get("beats_per_bar", 4)),
-					])
-		if cleaned.is_empty():
-			cleaned = [[0.0, 120.0, 4]]
-		cleaned.sort_custom(func(a, b): return a[0] < b[0])
-		if absf(float(cleaned[0][0])) > 1e-9:
-			cleaned[0][0] = 0.0
-		var seconds := 0.0
-		for i in cleaned.size():
-			if i > 0:
-				seconds += (float(cleaned[i][0]) - float(cleaned[i - 1][0])) * 60.0 / float(cleaned[i - 1][1])
-			_start_beats.append(float(cleaned[i][0]))
-			_beats.append(seconds)
-			_bpms.append(float(cleaned[i][1]))
-			_bars.append(int(cleaned[i][2]))
-
-	func beat_to_sec(beat: float) -> float:
-		var index := 0
-		for i in _start_beats.size():
-			if _start_beats[i] <= beat + 1e-12:
-				index = i
-			else:
-				break
-		return _beats[index] + (beat - _start_beats[index]) * 60.0 / _bpms[index] + offset_sec
-
-	## 播放器的 timing 表
-	func timing_rows() -> Array:
-		var out: Array = []
-		for i in _start_beats.size():
-			out.append([_beats[i] + offset_sec, _bpms[i], _bars[i]])
-		return out

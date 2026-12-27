@@ -8,8 +8,8 @@ extends RefCounted
 ##
 ## 判定需要三种查询，都按跳变点算（跳变点由调用方逐帧写入）：
 ##  * state_at()                  —— 此刻是否处于保持状态；
-##  * last_event_at_or_before()   —— 最近一次按下/抬起事件（长按 tick 的松手宽容用）；
-##  * transition_times_between()  —— 区间内的全部跳变（连崩状态机按这些时刻分段积分）。
+##  * last_event_at_or_before()   —— 最近一次按下/抬起事件；
+##  * transition_times_between()  —— 区间内的全部跳变（按这些时刻切分状态恒定的区间）。
 ##
 ## 只保留最近 HISTORY_SECONDS 秒，避免长时间游玩后无限增长。
 
@@ -60,8 +60,7 @@ func state_at(t: float) -> bool:
 
 
 ## ≤ t 的最近一次跳变时刻（按下 / 抬起都算）；没有则返回 -INF。
-## 对应原版轨道状态里的 _nfA（按下、抬起那一刻各写一次的事件时刻），
-## 长按 tick 的"松手宽容"要用它当输入时刻。
+## 对应原版轨道状态里的 _nfA（按下、抬起那一刻各写一次的事件时刻）。
 func last_event_at_or_before(t: float) -> float:
 	var found := -INF
 	for i in _times.size():
@@ -71,7 +70,7 @@ func last_event_at_or_before(t: float) -> float:
 	return found
 
 
-## (t0, t1] 内的全部跳变时刻（升序）。连崩状态机按这些时刻分段积分，
+## (t0, t1] 内的全部跳变时刻（升序）。按这些时刻切分状态恒定的区间，
 ## 因此"离开多久"由跳变时刻精确积分得到。
 func transition_times_between(t0: float, t1: float) -> PackedFloat64Array:
 	var out := PackedFloat64Array()

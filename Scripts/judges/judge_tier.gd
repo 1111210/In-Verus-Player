@@ -1,6 +1,8 @@
 class_name JudgeTier
 extends RefCounted
 
+const TIME_UNITS = preload("res://Scripts/time_units.gd")
+
 ## 判定档位与阶梯 —— 数值与原版 InFalsus 完全一致。
 ##
 ## 证据：原版 IL2CPP 代码 `_E._VD._pz`（Tap/Hold，方法 #27926）、`_E._VD._nz`
@@ -12,7 +14,7 @@ extends RefCounted
 ## 阈值比较的浮点容差（毫秒）。1e-6ms = 1ns，远小于任何有意义的判定误差，
 ## 只用来消掉"秒 → 毫秒"换算带来的 1e-11 量级误差（例如松手 50ms 的 tick
 ## 本该判 Exact，却因为 50.000000000000014 > 50 掉到 Near）。
-const MS_EPS := 1e-6
+const MS_EPS := TIME_UNITS.EPS_MS
 
 ## 档位枚举 `_K._FH`：与 JudgementTypeCount 的字段顺序一一对应
 const NONE := 0

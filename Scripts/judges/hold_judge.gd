@@ -1,167 +1,277 @@
 class_name HoldJudge
 extends RefCounted
 
-## 地面长按的判定器 —— 与原版 InFalsus 一致（`_E._VD._pz` 的 PATH_A / PATH_B）。
-##
-## 判定点：开头点击 1 个 + 半拍网格上的 tick（末尾离最后一个网格点 ≥2ms 才补一点，
-## 见 `GameMain.judgement_ticks()`）。
-##
-## 开头点击：与单键同一套阶梯（阶梯 A），由主程序把按下事件派发进来；
-## 窗口内一次按下都没有 → Break。太早（100…150ms）的按下同样记 Break。
-##
-## 每个 tick 的档位（原版把"输入时刻"折算到轨道事件上，见 HoldLaneState）：
-##   m = 覆盖轨道里最接近 tick 的候选误差（按住 → 用"现在"，松手 → 用最近事件时刻）；
-##   档位 = 阶梯 A(m)；同时 raw = 阶梯 A(dt) 作为"这次输入够不够格"的判据。
-##   写入受棘轮掩码约束 —— 档位只会越判越好。
-##
-## 落定规则：
-##  * Exact+ / Break 立刻落定并消耗该 tick；
-##  * Near / Exact 先挂起（pending），后续帧可以继续升档，直到"再也不可能升档"
-##    才按已吸附到的最优档位落定；
-##  * 松手时间超过 100ms 的 tick 会退化成 Break（原版只在"太晚"时才 Miss）；
-##  * 提前松手（还剩 >50ms 就松手）给一次宽恕：把即将落定的 Exact/Exact+ 降为 Near，
-##    不作用于最后一个 tick（原版 `_qEA` bit1）。
-##
-## 证据见 `_extract/out/docs/06_音游判定机制分析.md` §5.2、§5.7、§9.3、§12.4。
+const TIME_UNITS = preload("res://Scripts/time_units.gd")
 
-## 每个 tick 的判定时刻（秒，升序；不含开头点击）
-var ticks: Array = []
-## 每个 tick 已经吸附到的档位（JudgeTier.*）
-var tiers: Array = []
-## 与 ticks 等长："" = 还没落定
+## 地面长按判定器。
+##
+## 判定点由开头点击 1 个和若干 tick 组成，tick 的时间窗由 GameMain.hold_tick_windows()
+## 按长按开头时刻的一拍时长 B 生成。中间 BPM 变化只改变长按实际时长，不改变 tick 划分、
+## 松手计时或长松手阈值。
+##
+## 所有时间都是谱面时间（秒）。每个长按维护一个松手时间 r：覆盖范围内任一轨道有效按住
+## 期间为 0，失去全部按住后从 0 递增。长按初始松手时间为 0，从未按住过时从开头时刻
+## 起由 0 递增，经过 B 秒达到长松手阈值。
+## 每个 tick 记录观测窗口内的最小值、最大值以及是否真正按住过（was_held）：
+##   （1）全程按住，max 为 0，判 Exact+；
+##   （2）既有按住又有未按住，max 大于 0 且 was_held，判 Near；
+##   （3）全程未按住，max 是窗口结束时的 r。若 max 达到 B，判 Break；否则该 tick 挂起，
+##       等待下一次有效按住（Near）、r 达到 B（Break）或长按结束（Near）。
+## 没有 Exact 档。松手瞬间 r 也等于 0，所以“是否按住过”必须用 was_held 判断，不能看 min。
+##
+## 开头被实际按下并完成判定后（包括提前按下导致开头 Break），记录该按下时刻。
+## 结束时刻不晚于这个时刻的 tick 保持原观测；尚未结束的 tick 从该时刻重新开始观测，
+## 此前记录的 min、max、was_held 清零。自动 Break 不清零。后续按下只把 r 置 0。
+##
+## 观测窗口与开头重置都在事件时间戳上严格按左闭右开处理：结束时刻不晚于开头按下时刻的
+## tick 不受重置影响。计时数值的分辨率来自谱面时钟，键盘事件本身的送达精度见输入层。
+
+const NO_RESET := -INF
+
+## 每个 tick 的观测窗口，绝对歌曲秒，与 tick_starts、tick_ends 等长。
+var tick_starts: PackedFloat64Array = PackedFloat64Array()
+var tick_ends: PackedFloat64Array = PackedFloat64Array()
+## 与 tick 等长：空字符串表示尚未落定。
 var verdicts: Array = []
 var judged_count: int = 0
 
+## 每个 tick 的观测记录。空记录哨兵：min = 0，max = -1，was_held = false。
+var min_release: PackedFloat64Array = PackedFloat64Array()
+var max_release: PackedFloat64Array = PackedFloat64Array()
+var was_held: PackedByteArray = PackedByteArray()
+var _window_closed: PackedByteArray = PackedByteArray()
+
 var head_time: float = 0.0
 var end_time: float = 0.0
+## 开头时刻的一拍时长，秒。松手计时、tick 窗口与长松手阈值都只使用这个值。
+var beat_sec: float = 0.0
 var head_tier: int = JudgeTier.NONE
 var head_verdict: String = ""
 var head_judged: bool = false
 
-var _mercy: bool = false
+## 完成开头判定的实际按下时刻；NO_RESET 表示还没有被实际按下完成判定。
+var _reset_time: float = NO_RESET
 
 
-func setup(tick_times: Array, start_sec: float, tail_sec: float) -> void:
-	ticks = tick_times.duplicate()
-	tiers = []
-	tiers.resize(ticks.size())
-	tiers.fill(JudgeTier.NONE)
+## windows 为 GameMain.hold_tick_windows() 返回的 [开始秒, 结束秒] 列表。
+func setup(windows: Array, start_sec: float, tail_sec: float, start_beat_sec: float) -> void:
+	tick_starts = PackedFloat64Array()
+	tick_ends = PackedFloat64Array()
+	for item in windows:
+		tick_starts.append(float(item[0]))
+		tick_ends.append(float(item[1]))
 	verdicts = []
-	verdicts.resize(ticks.size())
+	verdicts.resize(tick_ends.size())
 	verdicts.fill("")
 	judged_count = 0
+	beat_sec = maxf(1e-9, start_beat_sec)
 	head_time = start_sec
 	end_time = maxf(tail_sec, start_sec)
 	head_tier = JudgeTier.NONE
 	head_verdict = ""
 	head_judged = false
-	_mercy = false
+	_reset_time = NO_RESET
+	var count := tick_ends.size()
+	min_release = PackedFloat64Array()
+	min_release.resize(count)
+	min_release.fill(0.0)
+	max_release = PackedFloat64Array()
+	max_release.resize(count)
+	max_release.fill(-1.0)
+	was_held = PackedByteArray()
+	was_held.resize(count)
+	was_held.fill(0)
+	_window_closed = PackedByteArray()
+	_window_closed.resize(count)
+	_window_closed.fill(0)
 
 
 func judgement_point_count() -> int:
-	return ticks.size() + 1
+	return tick_ends.size() + 1
 
 
 func is_finished() -> bool:
-	return head_judged and judged_count >= ticks.size()
+	return head_judged and judged_count >= tick_ends.size()
 
 
-## 主程序派发一次"开头点击"；返回本帧新产生的判定（下标 -1 = 开头点击）
+## 主程序派发一次开头点击。窗口判定与档位沿用单键的阶梯 A；
+## 实际按下即记录重置时刻，提前按下被判 Break 也算完成开头判定。
 func on_press(press_time: float) -> Array:
 	var out: Array = []
 	if head_judged:
 		return out
 	if not TapJudge.in_press_window(head_time - press_time):
-		return out                              # 窗口之外：不消费这个判定点
+		return out
 	head_tier = JudgeTier.tap_press_tier((head_time - press_time) * 1000.0)
 	head_verdict = JudgeTier.bucket(head_tier)
 	head_judged = true
+	_reset_time = press_time
+	# 不在这里逐项清零：_observation_start() 把结束晚于按下时刻的 tick 的统计起点
+	# 移到按下时刻，等价于清空这些 tick 在按下之前采集的读数；已结束的 tick 不受影响。
 	out.append([-1, head_verdict])
 	return out
 
 
-## 推进到 now：先判断是否需要记一次提前松手宽恕，再补"没按下的开头判定"，
-## 最后逐个 tick 评估。返回本帧新产生的判定 [[下标, verdict], ...]，
-## 下标 -1 表示开头点击。
+## 推进到 now。返回本帧新产生的判定 [[下标, verdict], ...]，下标 -1 是开头点击。
 func step(now: float, lanes: HoldLaneState) -> Array:
 	var out: Array = []
-	# 提前松手宽恕：音符已经开始、覆盖范围内没有任何轨道按住、还剩 >50ms 时
-	# 记一次，由接下来第一个落定的 tick 消费（原版 _Oz 组循环）。
-	if now >= head_time and not lanes.any_held(now) \
-			and (end_time - now) * 1000.0 > 50.0:
-		_mercy = true
-	# 开头点击：窗口走完还没按下 -> Break（只有太晚才自动判）
+	# 开头窗口走完仍没有实际按下：自动 Break，不触发 tick 记录清零。
 	if not head_judged and (now - head_time) * 1000.0 > JudgeTier.A_NEAR + 1e-9:
-		_set_head(JudgeTier.MISS, out)
-	for i in range(ticks.size()):
+		head_tier = JudgeTier.MISS
+		head_verdict = JudgeTier.bucket(head_tier)
+		head_judged = true
+		out.append([-1, head_verdict])
+
+	for i in range(tick_ends.size()):
 		if verdicts[i] != "":
 			continue
-		var dt_ms: float = (float(ticks[i]) - now) * 1000.0
-		if dt_ms > JudgeTier.A_EARLY_IGNORE:
-			break                     # 后面的 tick 更晚，都还没进 150ms 窗口
-		_evaluate(i, dt_ms, now, lanes, out, false)
-	return out
-
-
-## 这一段结束时调用：把还没落定的 tick 收尾
-func finish(now: float, lanes: HoldLaneState) -> Array:
-	var out: Array = []
-	if not head_judged:
-		_set_head(JudgeTier.MISS, out)
-	for i in range(ticks.size()):
-		if verdicts[i] != "":
-			continue
-		var dt_ms: float = (float(ticks[i]) - now) * 1000.0
-		_evaluate(i, dt_ms, now, lanes, out, true)
+		if _window_closed[i] == 0:
+			if now < tick_ends[i]:
+				continue
+			_window_closed[i] = 1
+			_close_window(i, lanes, out)
 		if verdicts[i] == "":
-			# 兜底：本段直接结束时，按当前吸附到的档位落地
-			var tier: int = tiers[i]
-			_set_tick(i, tier if tier != JudgeTier.NONE else JudgeTier.MISS, out)
+			_resolve_waiting(i, now, lanes, out)
 	return out
 
 
-# ------------------------------------------------------------------ 内部
-func _set_head(tier: int, out: Array) -> void:
-	head_tier = tier
-	head_verdict = JudgeTier.bucket(tier)
-	head_judged = true
-	out.append([-1, head_verdict])
+## 这一段结束时把还没有结果的 tick 收尾。正常流程中 step() 已让全部 tick 落定，
+## 这里把 now 推到长按结束，保证兜底走的是同一套判定。
+func finish(now: float, lanes: HoldLaneState) -> Array:
+	return step(maxf(now, end_time), lanes)
 
 
-func _set_tick(index: int, tier: int, out: Array) -> void:
-	verdicts[index] = JudgeTier.bucket(tier)
-	judged_count += 1
-	out.append([index, verdicts[index]])
+## 画面反馈用的脱离时长（秒）。还没到开头时刻时按 0 处理；覆盖范围内有轨道按住
+## 或刚松手时为 0。松手后从最近一次松手时刻起算，开头按下过时以按下时刻为起点；
+## 从未按下过时从长按开头起算。与 tick 观测的 r 使用同一套计时规则。
+func release_time_at(t: float, lanes: HoldLaneState) -> float:
+	if lanes == null or t < head_time:
+		return 0.0
+	if lanes.any_held(t):
+		return 0.0
+	var reset_applies := _reset_time != NO_RESET and t > _reset_time + TIME_UNITS.EPS_SEC
+	var floor_time := _reset_time if reset_applies else head_time
+	if t > floor_time + TIME_UNITS.EPS_SEC:
+		var history: Array = lanes.held_intervals_between(floor_time, t)
+		if not history.is_empty():
+			return maxf(0.0, t - float(history[history.size() - 1][1]))
+	return maxf(0.0, t - floor_time)
 
 
-## 单个 tick 的一次评估（原版 `_pz` PATH_A 的逐槽循环）
-func _evaluate(index: int, dt_ms: float, now: float, lanes: HoldLaneState,
-		out: Array, force_settle: bool) -> void:
-	var current: int = tiers[index]
-	var tier := JudgeTier.tap_ladder(lanes.best_error_ms(dt_ms, now))
-	var raw := JudgeTier.tap_ladder(dt_ms)
-	if JudgeTier.can_write(JudgeTier.MASK_LATE, tier, current):
-		current = tier
-	elif current == JudgeTier.NONE and raw == JudgeTier.MISS:
-		current = JudgeTier.MISS
-	tiers[index] = current
+## 画面反馈用的脱离进度 0..1：脱离时长达到开头时刻的一拍时长 B 时为 1。
+func release_progress_at(t: float, lanes: HoldLaneState) -> float:
+	return clampf(release_time_at(t, lanes) / maxf(1e-9, beat_sec), 0.0, 1.0)
 
-	# 这次输入够不够格把判定点吃掉：不够就保持 pending，下一帧用新的误差重评
-	var mask: int = JudgeTier.MASK_LATE if dt_ms < 0.0 else JudgeTier.MASK_EARLY
-	var hit_combo := JudgeTier.can_write(mask, raw, current)
-	if hit_combo and current != JudgeTier.SHINY and current != JudgeTier.MISS:
-		if not force_settle:
-			return
-		# 本段结束：按已吸附到的最优档位落地
 
-	# 提前松手宽恕：把 Exact/Exact+ 降为 Near（不含最后一个 tick，只宽恕一次）
-	if _mercy and index < ticks.size() - 1:
-		# 原版判定条件：MaskA >> (当前档位 * 7 + NearEarly) —— 即"Near 能不能覆盖当前档位"
-		if JudgeTier.can_write(JudgeTier.MASK_LATE, current, JudgeTier.NEAR_EARLY):
-			current = JudgeTier.NEAR_EARLY
-		_mercy = false
-		tiers[index] = current
-
-	if current == JudgeTier.NONE:
+func _settle(index: int, verdict: String, out: Array) -> void:
+	if verdicts[index] != "":
 		return
-	_set_tick(index, current, out)
+	verdicts[index] = verdict
+	judged_count += 1
+	out.append([index, verdict])
+
+
+## 观测窗口中实际参与统计的起点。开头按下时刻之前结束的 tick 不受影响。
+func _observation_start(index: int) -> float:
+	var start := tick_starts[index]
+	if _reset_time != NO_RESET and tick_ends[index] > _reset_time + TIME_UNITS.EPS_SEC:
+		return maxf(start, _reset_time)
+	return start
+
+
+## tick 观测窗口结束：从轨道时间线精确统计窗口内的按住区间，给出首个结果或进入等待。
+func _close_window(index: int, lanes: HoldLaneState, out: Array) -> void:
+	var end := tick_ends[index]
+	var start := _observation_start(index)
+	if start >= end - TIME_UNITS.EPS_SEC:
+		# 窗口长度不超过浮点容差，无法按时间戳分辨按下与松手，按全程按住结算。
+		min_release[index] = 0.0
+		max_release[index] = 0.0
+		was_held[index] = 1
+		_settle(index, "Exact+", out)
+		return
+
+	var intervals: Array = lanes.held_intervals_between(start, end)
+	var gaps: Array = []
+	var cursor := start
+	for item in intervals:
+		var a := float(item[0])
+		var b := float(item[1])
+		if a > cursor + TIME_UNITS.EPS_SEC:
+			gaps.append([cursor, a])
+		if b > cursor:
+			cursor = b
+	if end > cursor + TIME_UNITS.EPS_SEC:
+		gaps.append([cursor, end])
+
+	var seen := not intervals.is_empty()
+	was_held[index] = 1 if seen else 0
+	if gaps.is_empty():
+		min_release[index] = 0.0
+		max_release[index] = 0.0
+		_settle(index, "Exact+", out)
+		return
+
+	# r 的起点：开头按下过就从按下时刻起算，否则从长按开头起算。
+	var reset_applies := _reset_time != NO_RESET and end > _reset_time + TIME_UNITS.EPS_SEC
+	var floor_time := _reset_time if reset_applies else head_time
+	var lo := INF
+	var hi := -1.0
+	if seen:
+		lo = 0.0
+		hi = 0.0
+	for gap in gaps:
+		var a := float(gap[0])
+		var b := float(gap[1])
+		var ra := _unheld_elapsed_at(a, floor_time, lanes)
+		var rb := ra + (b - a)
+		if ra < lo:
+			lo = ra
+		if rb > hi:
+			hi = rb
+	min_release[index] = lo
+	max_release[index] = hi
+
+	if seen:
+		_settle(index, "Near", out)
+		return
+	if hi + TIME_UNITS.EPS_SEC >= beat_sec:
+		_settle(index, "Break", out)
+	# 否则保持未落定，由 _resolve_waiting 等待下一次按住、r 达到 B 或长按结束。
+
+
+## 某个未按住时刻的 r。floor_time 是开始计时的基准：有开头重置时为开头按下时刻，
+## 否则为长按开头。在 [floor_time, t) 里找最近一次按住的结束时刻，没有则从 floor_time 起算。
+func _unheld_elapsed_at(t: float, floor_time: float, lanes: HoldLaneState) -> float:
+	var history: Array = lanes.held_intervals_between(floor_time, t)
+	if not history.is_empty():
+		return maxf(0.0, t - float(history[history.size() - 1][1]))
+	return maxf(0.0, t - floor_time)
+
+
+## 全程未按住的 tick 的等待结算。严格复现方案：比较首次有效按住的时刻和 r 达到 B 的
+## 时刻；r 先到时差不超过浮点容差就按长松手 Break，按住先到或长按先结束则 Near。
+func _resolve_waiting(index: int, now: float, lanes: HoldLaneState, out: Array) -> void:
+	var end := tick_ends[index]
+	var limit := minf(now, end_time)
+	if limit < end - TIME_UNITS.EPS_SEC:
+		return
+	var reach_time := end + (beat_sec - max_release[index])
+	# 从窗口结束时刻起第一次有效按住；窗口结束时刻本身的按下属于等待分支的下一次按下。
+	var first_held := INF
+	var intervals: Array = lanes.held_intervals_between(end, limit)
+	if not intervals.is_empty():
+		first_held = float(intervals[0][0])
+	elif lanes.any_held(limit):
+		first_held = limit
+
+	if first_held != INF:
+		if reach_time <= first_held + TIME_UNITS.EPS_SEC and reach_time <= end_time + TIME_UNITS.EPS_SEC:
+			_settle(index, "Break", out)
+		else:
+			_settle(index, "Near", out)
+		return
+	if reach_time <= end_time + TIME_UNITS.EPS_SEC and now + TIME_UNITS.EPS_SEC >= reach_time:
+		_settle(index, "Break", out)
+	elif now + TIME_UNITS.EPS_SEC >= end_time:
+		_settle(index, "Near", out)

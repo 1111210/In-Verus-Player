@@ -7,8 +7,10 @@ extends RefCounted
 ## * **每逢 BPM 变更一定新开一小节**：变更点本身就是小节线，上一段末尾的
 ##  不完整小节按一整节计；
 ## * 每小节拍数填 0 表示该段**关闭小节线**
-## * 段起点已经是歌曲秒：谱面的 audio offset 由 ChartLoader 折算进去，
-## 所以第一段不一定从 0 秒开始，这里原样保留 —— 挪动它会让小节线整体偏离物件
+## * 段起点已经是歌曲秒：谱面的 audio offset 由 ChartLoader 折算进去；
+## * 负时刻的 BPM 定义只参与确定 0 时刻生效的 BPM 与每小节拍数，
+##   更早的定义全部丢弃，0 秒之前按初始值处理；没有负时刻定义时第一段
+##   保留自己的起点，否则挪动它会让小节线整体偏离物件
 ##
 ##
 ## 播放器的时间轴是秒，所以这里直接以秒为基准。
@@ -26,29 +28,61 @@ func _init(initial: Array = []) -> void:
 	set_segments(initial)
 
 
-func set_segments(raw: Array) -> void:
+## 规整 BPM 分段：排序 -> 同一时刻保留最后一条 -> 丢弃 0 时刻之前的定义，
+## 并把 0 时刻生效的那一段作为初始值。所有定义都在 0 之后时保留原起点，
+## 以维持音频偏移下的小节线位置。
+static func normalized_segments(raw: Array) -> Array:
 	var cleaned: Array = []
+	var order := 0
 	for item in raw:
 		if item is Array and item.size() >= 2:
-			cleaned.append([float(item[0]), maxf(1e-6, float(item[1])), int(item[2]) if item.size() > 2 else 4])
+			cleaned.append([float(item[0]), maxf(1e-6, float(item[1])),
+				int(item[2]) if item.size() > 2 else 4, order])
 		elif item is Dictionary:
 			cleaned.append([
 				float(item.get("start_sec", item.get("start_beat", 0.0))),
 				maxf(1e-6, float(item.get("bpm", 120.0))),
 				int(item.get("beats_per_bar", 4)),
+				order,
 			])
+		else:
+			continue
+		order += 1
 	if cleaned.is_empty():
-		cleaned = [[0.0, 120.0, 4]]
-	cleaned.sort_custom(func(a, b): return a[0] < b[0])
+		cleaned = [[0.0, 120.0, 4, 0]]
+	cleaned.sort_custom(func(a, b):
+		if float(a[0]) == float(b[0]):
+			return int(a[3]) < int(b[3])
+		return float(a[0]) < float(b[0]))
 	var unique: Array = []
 	for seg in cleaned:
-		if not unique.is_empty() and absf(float(unique[-1][0]) - float(seg[0])) < 1e-9:
-			unique[-1] = seg
+		var entry: Array = [float(seg[0]), maxf(1e-6, float(seg[1])), int(seg[2])]
+		if not unique.is_empty() and absf(float(unique[-1][0]) - float(entry[0])) < 1e-9:
+			unique[-1] = entry
 		else:
-			unique.append(seg)
-	# 第一段保留自己的生效时刻：它带着谱面的 audio offset，
-	# 挪到 0 秒会让小节线整体偏离物件
-	segments = unique
+			unique.append(entry)
+	var has_negative := false
+	for seg in unique:
+		if float(seg[0]) < -1e-9:
+			has_negative = true
+			break
+	if not has_negative:
+		return unique
+	var base := 0
+	for i in unique.size():
+		if float(unique[i][0]) <= 1e-9:
+			base = i
+		else:
+			break
+	var out: Array = [[0.0, float(unique[base][1]), int(unique[base][2])]]
+	for i in range(base + 1, unique.size()):
+		if float(unique[i][0]) > 1e-9:
+			out.append(unique[i])
+	return out
+
+
+func set_segments(raw: Array) -> void:
+	segments = normalized_segments(raw)
 	_rebuild_caches()
 
 

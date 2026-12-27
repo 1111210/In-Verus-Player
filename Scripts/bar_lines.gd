@@ -1,6 +1,8 @@
 class_name BarLines
 extends MeshInstance3D
 
+const RUN_RULES_SCRIPT = preload("res://Scripts/run_rules.gd")
+
 ## 小节线：像「没有判定的物件」一样逐条管理 —— 位置用 GameMain 的时间→z 映射
 ## 算，可见性用同一套判断，只画落在轨道范围内的部分。
 ## 速度固定为恒 1 倍（恒等速度组）：小节线是节拍网格，不随谱面的流速设定变速。
@@ -13,7 +15,7 @@ extends MeshInstance3D
 ## 网格每帧按当前时刻重建。
 
 # 轨道远端到判定线的滚动毫秒
-var span_ms: float = 1250.0
+var span_ms: float = RUN_RULES_SCRIPT.DEFAULT_SCROLL_SPAN_MS
 var timing: TimingMap = null
 
 # 判定线在 z 方向的厚度：小节线在判定线处的世界厚度取它的一半

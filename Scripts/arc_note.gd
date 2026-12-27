@@ -2,25 +2,28 @@
 class_name ArcNote
 extends Node3D
 
-## 空域。判定用 ArcJudge：每半拍一个判定点（tick），
-## "保持"状态 = 鼠标停在判定带之内。判定带比画面上的飘带**略宽**
-## （原版 SkyArea 的 0.02 归一化余量，见 ArcJudge.judge_band()）。
-## 判定点只有一个 tick 序列，到点即判，只剩两档：
-##  连段仍在（`_tfA`）-> Exact+，断连 / 强制 Miss 期 -> Break。
-## 与长按不同：没有开头点击判定。
+## 空域。判定由类别级的 SkyDetachJudge 统一推进：脱离时长、罚时和 tick 结算
+## 都由它按鼠标事件时间维护，本类负责画面、可见性、配色，以及把新落定的判定交给
+## 计分与飘字。tick 时间窗由 GameMain.sky_tick_windows() 按开头时刻半拍切分。
+## 每个物件的合规位置由 ArcJudge.legal_state() 定义：空域在判定带内，禁区取反。
+## 判定带比画面飘带略宽（原版 SkyArea 的 0.02 归一化余量，见 ArcJudge.judge_band()）。
 ##
-## 连崩状态机是**每个物件独立**的，由手指位置驱动（见 SkyChain / ArcJudge）。
-## 本类负责画面（位置、可见性、配色）、把鼠标进/出判定带写进时间线，并每帧推进判定。
-##
-## 禁区物件直接继承本类：判定完全一致，只是把"保持"取反
-## （判定带向内缩 0.02，与空域恰好相反），并使用红色系贴图与配色。
+## 禁区物件直接继承本类：判定带向内缩 0.02，合规位置取反，并使用红色系贴图与配色。
+## 配色随所属类别的脱离进度变化：脱离时长为 0 时用基础色，达到脱离上限时用
+## 脱离色，中间线性过渡。同一类别的所有物件共用这一个进度，全屏同步变化，还没到
+## 判定线的物件也一样。罚时恢复阶段脱离时长逐渐回落，颜色也随之逐渐恢复。
 
-const CLIP_SHADER: Shader = preload("res://Scripts/clip_behind_line.gdshader")
-# 不透明边线的宽度：判定线厚度（0.04）的两倍
+const SKY_SHADER: Shader = preload("res://Scripts/sky_region.gdshader")
+# 不透明边线的宽度：判定线厚度（0.04）的两倍。边线以飘带边界为中心向两侧各铺一半。
 const EDGE_WIDTH := 0.08
 # 空域 / 禁区飘带的填充透明度（0.3 = 不透明度 0.7）。
 # 滑键渐变尾端也取这个值，空中物件的淡色区域因此保持一致。
 const FILL_ALPHA := 0.3
+# 同图层的空域或禁区共用一份飘带材质：图层决定 render_priority，
+# tint 与近端裁剪阈值按类别统一写入。
+static var _shared_region_materials: Dictionary = {}
+# 各图层共享材质已经写入的 tint，同类别物件不必重复设置同一颜色。
+static var _shared_region_tints: Dictionary = {}
 
 @onready var mesh_instance = $RegionMesh
 
@@ -31,14 +34,13 @@ var speed_group: SpeedGroup = null
 var start_time: float
 var end_time: float
 var key_points: Array # [ [时间点, 左边界, 右边界,插值], ... ]
-# 判定：判定点到点即判，状态源 = 鼠标进/出判定带的时间线
+# 判定数据：本物件的判定带、tick 时间窗与结算结果
 var judge: ArcJudge = null
-var _state: StateTimeline = null
 var _finished: bool = false
 
-# 画面上"安全 / 危险"两种颜色
-var color_safe := Color(0.7, 0.5, 1.0, FILL_ALPHA)
-var color_danger := Color(0.7, 0.5, 1.0, FILL_ALPHA)
+# 脱离时长为 0 与达到脱离上限时的颜色，中间按类别脱离进度插值
+var color_base := Color(0.7, 0.5, 1.0, FILL_ALPHA)
+var color_detached := Color(1.0, 0.15, 0.72, FILL_ALPHA)
 # 本物件所在图层
 var note_layer: int = -1
 
@@ -46,7 +48,7 @@ var note_layer: int = -1
 # 做法：网格**一次建好**覆盖整条飘带，顶点色里编码该顶点的采样时刻
 # 每帧只做两件事 ——
 #  1) 整块网格沿 z 刚性平移；
-#  2) 把"当前时刻"写进材质的 now_norm，着色器按顶点时刻丢掉已经过去的那一段。
+#  2) 把"当前时刻"写进分片的 now_norm 实例参数，着色器按顶点时刻丢掉已经过去的那一段。
 # 这样既不必每帧重建网格，
 # 也不会依赖世界 z 来判断"过没过"。
 var _mesh_ref_time: float = INF
@@ -66,35 +68,23 @@ func _ready():
 	_view_phase = game.view_phase()
 	# 激活时刻按两端判定时刻算
 	game.schedule_activation(self, start_time, end_time, TrackGeometry.SKY_PLANE_Y)
-	# 材质只建一次：重建网格时不会丢掉当前的高亮颜色状态。
-	# 着色器里丢掉世界 z > 0 的片元 = 只画"还没判到"的那一段：
-	# 判定线之后的部分不显示，也不需要每帧重建网格。
-	var mat := ShaderMaterial.new()
-	mat.shader = CLIP_SHADER
-	mat.set_shader_parameter("tint", color_safe)
-	mat.set_shader_parameter("far_z", float(get_parent().NOTE_SPAWN_Z))
-	# 空域 / 禁区要画不透明边线：顶点色 B 通道标记边线片元
-	mat.set_shader_parameter("draw_edges", true)
 	if note_layer < 0:
 		note_layer = DrawOrder.LAYER_REGION           # 默认：空域层
-	mat.render_priority = DrawOrder.layer_priority(note_layer)
-	_applied_tint = color_safe
+	# 同类飘带共用一份材质；now_norm 按物件写入实例参数，见 _update_clip。
+	var mat := _shared_region_material()
 	if is_instance_valid(mesh_instance):
 		mesh_instance.material_override = mat
+	change_mesh_color(color_base.lerp(color_detached,
+		game.sky_detach_ratio(uses_forbidden_detach())))
 	_update_near_clip(game)              # 整条飘带都在空域平面上
-	if is_instance_valid(mesh_instance):
-		(mesh_instance.material_override as ShaderMaterial).set_shader_parameter("now_norm", -1.0)
 	# 判定器要先建好：网格构建要用它维护的飘带几何（judge.boundaries_at）
 	if judge == null:
 		judge = ArcJudge.new()        # 空域用基类；禁区在子类里先装好 ForbiddenJudge
-	judge.setup(game.judgement_ticks(start_time, end_time), start_time, end_time,
+	judge.setup(game.sky_tick_windows(start_time, end_time), start_time, end_time,
 		key_points, game.sky_margin_world(), band_margin_sign())
 	_build_mesh()                        # 网格只在这里建一次
 	# 飘带网格按未缩放的谱面坐标建好，节点 x 再按天空合法区的比例放大
 	_apply_sky_scale(game)
-	_state = StateTimeline.new()
-	if game.is_autoplay():
-		_state.record(start_time, true)      # 自动播放：一直视为"保持"
 
 
 func _process(_delta):
@@ -102,6 +92,9 @@ func _process(_delta):
 	if _finished:
 		return
 	var current_time: float = game.song_position_sec
+	# 类别级判定器已经在主循环里按鼠标事件时间推进；这里取走新落定的判定。
+	for entry in judge.take_new_verdicts():
+		game.apply_judgement(entry[1], _popup_position(int(entry[0])))
 	# 天空合法区随轨道总宽度缩放：飘带整体按同一比例横向放大，
 	# 判定仍用未缩放的谱面坐标（光标也换算到同一套坐标里）。
 	_apply_sky_scale(game)
@@ -118,25 +111,17 @@ func _process(_delta):
 	if visible:
 		_update_clip(game, current_time)
 
-	# --- 判定：状态源 = 鼠标进/出判定带的时间线（连崩状态机每个物件独立）---
-	var cursor_x: float = game.sky_cursor_x()
-	var inside := judge.is_inside(cursor_x, current_time)
-	for entry in judge.step(current_time, _state):
-		game.apply_judgement(entry[1], _popup_position(int(entry[0])))
-	if game.is_autoplay():
-		change_mesh_color(color_safe)        # 自动播放恒为"安全"配色
-	elif current_time < start_time:
-		# 还没到判定线：不参与判定，用"接近中"的配色
-		#
-		change_mesh_color(_approach_color(inside))
-	else:
-		change_mesh_color(color_danger if judge.danger_state(inside) else color_safe)
+	var ratio: float = game.sky_detach_ratio(uses_forbidden_detach())
+	change_mesh_color(color_base.lerp(color_detached, ratio))
 
 	# 判定结束：收尾剩余判定点并回收
 	if not _finished and current_time >= end_time:
 		_finished = true
-		for entry in judge.finish(current_time, _state):
-			game.apply_judgement(entry[1], _popup_position(int(entry[0])))
+		if not judge.is_finished():
+			# 正常路径由 SkyDetachJudge 在物件结束边界落定全部 tick，这里只作兜底。
+			judge.force_break_unjudged()
+			for entry in judge.take_new_verdicts():
+				game.apply_judgement(entry[1], _popup_position(int(entry[0])))
 		game.mark_for_destroy(self)
 		return
 
@@ -147,24 +132,18 @@ func band_margin_sign() -> float:
 	return 1.0
 
 
-## 判定点的飘字位置：该判定点时刻的判定带在空域判定线上的中点。
+## 本物件取用的类别脱离计时：空域取空域计时，禁区取禁区计时（见 ForbiddenNote）。
+func uses_forbidden_detach() -> bool:
+	return false
+
+
+## 判定点的飘字位置：该 tick 窗口结束时刻的判定带在空域判定线上的中点。
 ## 判定带是未缩放的谱面坐标，飘字落回世界坐标时乘上天空缩放。
 func _popup_position(index: int) -> Vector3:
 	var game = get_parent()
-	var band := judge.judge_band(float(judge.ticks[index]))
+	var band := judge.judge_band(float(judge.tick_ends[index]))
 	return Vector3((band.x + band.y) * 0.5 * game.sky_scale(),
 		TrackGeometry.SKY_PLANE_Y, 0.0)
-
-
-## ------------------------------------------------------------------ 判定器接口
-## 主程序每帧把当前光标位置送过来（**只做逐帧采样**，不做帧内线性插值估计）：
-## 逻辑迭代率可以开到上千 Hz，一帧内的位移远小于判定带宽度，插值估计已无意义。
-## 采样结果写进状态时间线，判定机与连崩状态机都按这些逐帧跳变积分。
-func sample_mouse(time: float, cursor_x: float) -> void:
-	var game = get_parent()
-	if _finished or game.is_autoplay():
-		return                       # 自动播放恒为保持，不接受鼠标状态
-	_state.record(time, judge.held_state(judge.is_inside(cursor_x, time)))
 
 
 func is_judged() -> bool:
@@ -176,13 +155,6 @@ func judgement_point_count() -> int:
 	if judge == null:
 		return 0
 	return judge.judgement_point_count()
-
-
-## 物件还没到判定线时的配色：一律安全色。
-## 那一段飘带不参与判定 —— 玩家还没有"保持 / 躲避"的义务，
-## 而且此时区域边界还没有意义，按鼠标位置着色只会先闪危险色干扰玩家。
-func _approach_color(_inside: bool) -> Color:
-	return color_safe
 
 
 # 采样时刻 = 关键点+ 流速段边界。
@@ -261,39 +233,42 @@ func _build_mesh() -> void:
 		var right1 := Vector3(bounds1.y, 0.0, z1)
 		_add_quad(surface_tool, left0, right0, left1, right1, c0, c1)
 
-		# 左右两条不透明边线：紧贴边界向内侧铺窄条，宽度不超过本段宽度的一半
+		# 左右两条不透明边线：以边界为中心向两侧各铺一半宽度，总宽不超过本段宽度的 0.45
 		var w0: float = minf(EDGE_WIDTH, (bounds0.y - bounds0.x) * 0.45)
 		var w1: float = minf(EDGE_WIDTH, (bounds1.y - bounds1.x) * 0.45)
 		var edge0 := time_code(t0, true)
 		var edge1 := time_code(t1, true)
 		_add_quad(surface_tool,
-			left0, left0 + Vector3(w0, 0.0, 0.0),
-			left1, left1 + Vector3(w1, 0.0, 0.0), edge0, edge1)
+			left0 - Vector3(w0 * 0.5, 0.0, 0.0), left0 + Vector3(w0 * 0.5, 0.0, 0.0),
+			left1 - Vector3(w1 * 0.5, 0.0, 0.0), left1 + Vector3(w1 * 0.5, 0.0, 0.0), edge0, edge1)
 		_add_quad(surface_tool,
-			right0 - Vector3(w0, 0.0, 0.0), right0,
-			right1 - Vector3(w1, 0.0, 0.0), right1, edge0, edge1)
+			right0 - Vector3(w0 * 0.5, 0.0, 0.0), right0 + Vector3(w0 * 0.5, 0.0, 0.0),
+			right1 - Vector3(w1 * 0.5, 0.0, 0.0), right1 + Vector3(w1 * 0.5, 0.0, 0.0), edge0, edge1)
 
 	surface_tool.generate_normals()
 	mesh_instance.mesh = surface_tool.commit()
 
 
-## 每帧只更新：整块网格沿 z 的刚性平移 + 材质的"当前时刻"归一化值。
+## 每帧只更新：整块网格沿 z 的刚性平移 + 分片的"当前时刻"归一化实例参数。
 ## z(now, t) = z(ref, t) + z(now, ref)，所以平移是精确的。
 func _update_clip(game, now: float) -> void:
 	position.z = game.z_for_time(_mesh_ref_time, speed_group)
 	_update_near_clip(game)
-	var mat = mesh_instance.material_override if is_instance_valid(mesh_instance) else null
-	if mat is ShaderMaterial:
-		(mat as ShaderMaterial).set_shader_parameter("now_norm", (now - start_time) / _mesh_span)
+	if is_instance_valid(mesh_instance):
+		mesh_instance.set_instance_shader_parameter("now_norm",
+			(now - start_time) / _mesh_span)
 
 
 func change_mesh_color(color):
 	if color == _applied_tint:
 		return
 	_applied_tint = color
+	if _shared_region_tints.get(note_layer) == color:
+		return
 	var mat = mesh_instance.material_override
 	if mat is ShaderMaterial:
 		mat.set_shader_parameter("tint", color)
+		_shared_region_tints[note_layer] = color
 	elif mat is StandardMaterial3D:
 		mat.albedo_color = color
 
@@ -305,6 +280,21 @@ func _apply_sky_scale(game) -> void:
 		return
 	_applied_sky_scale = sky
 	scale.x = sky
+
+
+## 取本图层共享的飘带材质；首次创建时写入该类别的基础色与绘制顺序。
+func _shared_region_material() -> ShaderMaterial:
+	var cached: Variant = _shared_region_materials.get(note_layer)
+	if cached is ShaderMaterial:
+		return cached
+	var material := ShaderMaterial.new()
+	material.shader = SKY_SHADER
+	material.set_shader_parameter("tint", color_base)
+	material.set_shader_parameter("far_z", float(get_parent().NOTE_SPAWN_Z))
+	material.render_priority = DrawOrder.layer_priority(note_layer)
+	_shared_region_materials[note_layer] = material
+	_shared_region_tints[note_layer] = color_base
+	return material
 
 
 ## 近端裁剪：把"画面下边界所在的 z"写进材质，画面下边界之外的片元直接丢弃。

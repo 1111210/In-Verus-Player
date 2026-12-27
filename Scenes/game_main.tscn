@@ -1,9 +1,8 @@
 [gd_scene format=3 uid="uid://dh606i2o7tyx3"]
 
 [ext_resource type="Script" uid="uid://de6tbq0a6v3xj" path="res://Scripts/game_main.gd" id="1_ek0ft"]
-[ext_resource type="Material" uid="uid://c7djbnxpeasph" path="res://Textures/leftest_ground_tracks.tres" id="1_me05n"]
+[ext_resource type="Material" path="res://Textures/outer_ground_tracks.tres" id="1_me05n"]
 [ext_resource type="Material" uid="uid://dagy7ggnajc6m" path="res://Textures/ground_tracks.tres" id="2_ek0ft"]
-[ext_resource type="Material" uid="uid://dduikhdoviq0d" path="res://Textures/rightest_ground_tracks.tres" id="3_blpvf"]
 [ext_resource type="Material" path="res://Textures/track_highlight.tres" id="4_highlight"]
 [ext_resource type="Material" uid="uid://di3mfnjivw44c" path="res://Textures/temp_track.tres" id="5_temptrack"]
 [ext_resource type="Script" uid="uid://c7jxwjv8m1aih" path="res://Scripts/score_display.gd" id="6_blpvf"]
@@ -36,7 +35,7 @@ material = ExtResource("2_ek0ft")
 size = Vector2(1, 50)
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_y0gf2"]
-material = ExtResource("3_blpvf")
+material = ExtResource("1_me05n")
 size = Vector2(1, 50)
 
 [node name="GameMain" type="Node3D" unique_id=2127568070]

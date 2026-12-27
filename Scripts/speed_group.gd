@@ -31,9 +31,11 @@ func _init(initial: Array = []) -> void:
 
 
 ## 规整流速列表：排序 -> 同一时刻保留最后一条 -> 保证非空且第一段从 0 秒起。
-## 与编辑器 segments.normalize_segments 的行为一致。
-func set_segments(raw: Array) -> void:
+## 负时刻的流速定义只参与确定 0 时刻的初始流速，更早的分段全部丢弃；
+## 0 秒之前按初始流速恒速处理。
+static func normalized_segments(raw: Array) -> Array:
 	var cleaned: Array = []
+	var order := 0
 	for item in raw:
 		var start := 0.0
 		var multiplier := 1.0
@@ -48,21 +50,44 @@ func set_segments(raw: Array) -> void:
 			multiplier = float(item.get("multiplier", 1.0))
 		else:
 			continue
-		cleaned.append([maxf(0.0, start), multiplier])
-	cleaned.sort_custom(func(a, b): return a[0] < b[0])
+		cleaned.append([start, multiplier, order])
+		order += 1
+	cleaned.sort_custom(func(a, b):
+		if float(a[0]) == float(b[0]):
+			return int(a[2]) < int(b[2])
+		return float(a[0]) < float(b[0]))
 
 	var unique: Array = []
 	for seg in cleaned:
-		if not unique.is_empty() and absf(float(unique[-1][0]) - float(seg[0])) < 1e-9:
-			unique[-1] = seg                      # 同一时刻只保留最后一条
+		var entry: Array = [float(seg[0]), float(seg[1])]
+		if not unique.is_empty() and absf(float(unique[-1][0]) - float(entry[0])) < 1e-9:
+			unique[-1] = entry                     # 同一时刻只保留最后一条
 		else:
-			unique.append(seg)
+			unique.append(entry)
 	if unique.is_empty():
-		unique = [[0.0, 1.0]]
-	# 第一段挪到第 0 秒
-	unique[0] = [0.0, float(unique[0][1])]
+		return [[0.0, 1.0]]
 
-	segments = unique
+	# 0 时刻生效的段是最后一条起点不晚于 0 的定义。
+	var base := -1
+	for i in unique.size():
+		if float(unique[i][0]) <= 1e-9:
+			base = i
+		else:
+			break
+	if base < 0:
+		# 所有定义都在 0 之后：第一段覆盖起始时刻，与编辑器规整规则一致。
+		unique[0] = [0.0, float(unique[0][1])]
+		return unique
+
+	var out: Array = [[0.0, float(unique[base][1])]]
+	for i in range(base + 1, unique.size()):
+		if float(unique[i][0]) > 1e-9:
+			out.append([float(unique[i][0]), float(unique[i][1])])
+	return out
+
+
+func set_segments(raw: Array) -> void:
+	segments = normalized_segments(raw)
 	_rebuild_caches()
 
 
@@ -115,7 +140,7 @@ func multiplier_at(t: float) -> float:
 	return float(segments[segment_index_at(t)][1])
 
 
-## ∫_0^{t} v(u) du。t < 0 时按第一段的倍率线性外推。
+## ∫_0^{t} v(u) du。t < 0 时按 0 时刻的初始倍率线性外推。
 func cumulative(t: float) -> float:
 	if t < 0.0:
 		return t * float(segments[0][1])

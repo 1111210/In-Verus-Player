@@ -1,6 +1,8 @@
 class_name HoldNote
 extends Node3D
 
+const GROUND_LAYOUT_SCRIPT = preload("res://Scripts/ground_lane_layout.gd")
+
 ## 地面长按：头部 + 身体。
 ##
 ## 场景里只有八个分片实体：
@@ -14,7 +16,10 @@ extends Node3D
 ## 轨道淡入收拢时长按会一起收窄。
 ##
 ## 每帧再叠加"沿 z 拉伸到头尾距离"的缩放表示时长，已经判过的那一段由
-## clip_behind_line 着色器按世界 z 裁掉。
+## 分片着色器按世界 z 裁掉。
+##
+## 头部使用与单键一致的纯色色块，不随身体脱离变色。
+## 单轨与多轨身体中心都是半透明白色，随脱离时长由正常白色逐渐变为淡粉红色。
 ##
 ## 判定交给专属判定器 HoldJudge。
 ## 多轨长按：范围内**任意一条轨道**按住即算保持，允许中途换轨 ——
@@ -22,9 +27,15 @@ extends Node3D
 
 # 头部方块在 z 方向的厚度
 const HEAD_DEPTH := 0.25
+# 长按身体白色中心脱离达到上限时的淡粉红色，透明度沿用中心材质的半透明值
+const CENTER_ALERT_COLOR := Color(1.0, 0.7, 0.76)
+# 身体中心分片的着色器
+const CENTER_SHADER: Shader = preload("res://Scripts/hold_center.gdshader")
 # 同图层、同跨度、同一轨道平面上的长按共用一份分片材质；
 # 场景里每种源材质只复制一次，避免按物件数量复制材质。
 static var _shared_materials: Dictionary = {}
+# 身体中心材质也按相同条件全局共享，颜色由各分片的实例参数写入。
+static var _shared_center_materials: Dictionary = {}
 
 # 轨道范围（谱面轨道编号：0..5 与临时轨道 1.5 / 2.5 / 3.5）
 var lane_start: float = 0.0
@@ -42,24 +53,35 @@ var _finished: bool = false
 var _lanes: HoldLaneState = null
 # 自动播放：从头部起一直"按住"
 var _auto_state: StateTimeline = null
-# 轨道范围对应的显示下标（0..8）与轨道数量
-var _lane_first: int = 0
-var _lane_last: int = 0
-var _span_count: int = 1
-# 本帧实际绘制的轨道（跨轨长按会补上临时轨道不存在的缝隙分片）
-var _available_lanes: Array = []
-var _available_mask: int = 0
-var _single_style: bool = false
+# 轨道布局计算与当前分片集合
+var _layout = GROUND_LAYOUT_SCRIPT.new()
 # 每个分片：{ lane, body, head, body_template, head_template, body_xf, head_xf }
 var _pieces: Array = []
-# 上次构建分片时使用的轨道布局版本
-var _layout_revision: int = -1
 # 本物件所在轨道的最高几何平面
 var _plane_y: float = 0.0
+
+# 只读或受控转发的旧布局字段入口，状态仍由 GroundLaneLayout 独占。
+var _available_lanes: Array:
+	get:
+		return _layout.available_lanes
+var _single_style: bool:
+	get:
+		return _layout.single_style
+var _layout_revision: int:
+	get:
+		return _layout._revision
+	set(value):
+		_layout._revision = value
+
+# 本物件分片材质的 render_priority 与远端裁剪阈值
+var _material_priority: int = 0
+var _material_far_z: float = -45.0
 # 本实例用到的分片材质：同图层、同跨度、同平面的长按共享同一份
 var _clip_materials: Array[ShaderMaterial] = []
 # 已经写进材质的近端裁剪阈值
 var _clip_near_z: float = -INF
+# 已经写进中心分片的脱离进度；-1 表示分片重建后需要重新写入
+var _center_progress: float = -1.0
 # 隔帧计算的相位
 var _view_phase: int = 0
 @onready var _piece_body_single: MeshInstance3D = $PieceBodySingle
@@ -78,38 +100,37 @@ func _ready() -> void:
 	# 否则 spawn 时写进来的 z 会整体偏掉，长按会被推到轨道远端之外、什么都看不到。
 	position = Vector3.ZERO
 	_view_phase = game.view_phase()
-	_lane_first = mini(TrackGeometry.display_index_of(lane_start),
-		TrackGeometry.display_index_of(lane_end))
-	_lane_last = maxi(TrackGeometry.display_index_of(lane_start),
-		TrackGeometry.display_index_of(lane_end))
-	_span_count = _lane_last - _lane_first + 1
-	_plane_y = TrackGeometry.ground_plane_y(_lane_first, _lane_last)
+	_layout.setup(lane_start, lane_end)
+	_plane_y = TrackGeometry.ground_plane_y(_layout.lane_first, _layout.lane_last)
 	# 长按的激活时刻用两端判定时刻
 	game.schedule_activation(self, head_time, tail_time, _plane_y)
-	# 分片材质来自场景，按图层、跨度与所在平面共享：着色器里的 far_z 是常量，
+	# 头部与边条材质来自场景，按图层、跨度与所在平面共享：着色器里的 far_z 是常量，
 	# 近端裁剪阈值则按本物件所在轨道的平面高度填写，见 _update_near_clip。
 	var far_z := game_far_z()
+	_material_far_z = far_z
 	# 绘制顺序与编辑器一致：多轨长按在下、单轨长按在上；同层里跨的轨道越多越先画
-	var layer: int = DrawOrder.LAYER_SINGLE_HOLD if _span_count == 1 \
+	var layer: int = DrawOrder.LAYER_SINGLE_HOLD if _layout.span_count == 1 \
 		else DrawOrder.LAYER_MULTI_HOLD
-	var priority: int = DrawOrder.layer_priority(layer, _span_count)
+	var priority: int = DrawOrder.layer_priority(layer, _layout.span_count)
+	_material_priority = priority
 	var strip_nodes := [
 		_piece_body_edge_left.get_node_or_null("Strip"),
 		_piece_body_edge_right.get_node_or_null("Strip"),
-		_piece_head_edge_left.get_node_or_null("Strip"),
-		_piece_head_edge_right.get_node_or_null("Strip"),
+		_piece_body_single.get_node_or_null("StripLeft"),
+		_piece_body_single.get_node_or_null("StripRight"),
 	]
-	# 边界色条要压在本长按的身体 / 头部之上。两者都是透明材质，
-	# 仅靠深度排序时离镜头较远的那一侧会被半透明主体盖住而看不见。
+	# 身体边界色条要压在半透明身体之上。仅靠深度排序时离镜头较远的那一侧
+	# 会被半透明主体盖住而看不见。
 	var strip_ids: Dictionary = {}
 	for strip_node in strip_nodes:
 		var strip := strip_node as MeshInstance3D
 		if strip != null:
 			strip_ids[strip.get_instance_id()] = true
-	for piece in [_piece_body_single, _piece_body_middle, _piece_body_edge_left,
+	var nodes: Array = [_piece_body_single, _piece_body_middle, _piece_body_edge_left,
 			_piece_body_edge_right, _piece_head_single, _piece_head_middle,
-			_piece_head_edge_left, _piece_head_edge_right,
-			strip_nodes[0], strip_nodes[1], strip_nodes[2], strip_nodes[3]]:
+			_piece_head_edge_left, _piece_head_edge_right]
+	nodes.append_array(strip_nodes)
+	for piece in nodes:
 		var node := piece as MeshInstance3D
 		if node == null:
 			continue
@@ -123,20 +144,36 @@ func _ready() -> void:
 		node.material_override = mat
 		if not _clip_materials.has(mat):
 			_clip_materials.append(mat)
+	# 临时轨道出现或消失时，跨轨长按可能在单轨与多轨分片之间切换。
+	# 把可能用到的身体中心材质都在加载阶段建好，游玩中只切换引用。
+	var center_templates: Array = [_piece_body_single]
+	if _layout.span_count > 1:
+		center_templates.append(_piece_body_middle)
+	for piece in center_templates:
+		var template := piece as MeshInstance3D
+		var mesh: Mesh = template.mesh
+		if mesh == null or not (mesh.surface_get_material(0) is ShaderMaterial):
+			continue
+		var source := mesh.surface_get_material(0) as ShaderMaterial
+		var mat := _shared_center_material(source, _material_priority,
+			_plane_y, _material_far_z)
+		if not _clip_materials.has(mat):
+			_clip_materials.append(mat)
 	_update_near_clip(game)
 
 	_auto_state = StateTimeline.new()
 	if game.is_autoplay():
 		_auto_state.record(head_time, true)
-	# 判定窗口内的轨道状态：单轨直接用该轨时间线，多轨由 HoldLaneState 取最优轨。
+	# 判定窗口内的轨道状态：HoldLaneState 合并覆盖范围内所有轨道的按住区间，
 	# 临时轨道的存在度时间线一并交给它：轨道不存在时按住不算保持。
 	_lanes = HoldLaneState.new()
 	if game.is_autoplay():
-		_lanes.setup_single(_auto_state, _lane_first, _lane_last, game.lane_changes)
+		_lanes.setup_single(_auto_state, _layout.lane_first, _layout.lane_last, game.lane_changes)
 	else:
-		_lanes.setup(game.track_keys, _lane_first, _lane_last, game.lane_changes)
+		_lanes.setup(game.track_keys, _layout.lane_first, _layout.lane_last, game.lane_changes)
 	judge = HoldJudge.new()
-	judge.setup(game.judgement_ticks(head_time, tail_time), head_time, tail_time)
+	judge.setup(game.hold_tick_windows(head_time, tail_time), head_time, tail_time,
+		game.beat_sec_at(head_time))
 
 
 # ------------------------------------------------------------------ 判定器接口
@@ -166,17 +203,8 @@ func on_press(press_time: float, _track: int) -> void:
 ## 长按的飘字位置：跨轨范围中心、地面判定线高度
 func _popup_position() -> Vector3:
 	var game = get_parent()
-	return Vector3(_popup_center_x(game), _plane_y - TrackGeometry.NOTE_PLANE_PAD, 0.0)
-
-
-## 临时轨道不存在时，长按可能只覆盖部分轨道，飘字取实际绘制范围的中心。
-func _popup_center_x(game) -> float:
-	if not _available_lanes.is_empty():
-		var last := _available_lanes.size() - 1
-		var first_span := TrackGeometry.piece_world_span(_available_lanes, 0, game.lane_presence)
-		var last_span := TrackGeometry.piece_world_span(_available_lanes, last, game.lane_presence)
-		return (first_span.x + last_span.y) * 0.5
-	return TrackGeometry.lane_center_x(_lane_first, _lane_last, game.lane_presence)
+	return Vector3(_layout.popup_center_x(game.lane_presence),
+		_plane_y - TrackGeometry.NOTE_PLANE_PAD, 0.0)
 
 
 func game_far_z() -> float:
@@ -197,6 +225,22 @@ static func _shared_material(source: ShaderMaterial, priority: int, plane_y: flo
 	return mat
 
 
+## 取一份共享的身体中心材质：源材质、render_priority 与所在平面相同的长按复用同一份。
+## 中心颜色由每个身体分片的实例参数决定。
+static func _shared_center_material(source: ShaderMaterial, priority: int, plane_y: float,
+		far_z: float) -> ShaderMaterial:
+	var key := "%d|%d|%.4f" % [source.get_instance_id(), priority, plane_y]
+	var cached: Variant = _shared_center_materials.get(key)
+	if cached is ShaderMaterial:
+		return cached
+	var mat := ShaderMaterial.new()
+	mat.shader = CENTER_SHADER
+	mat.set_shader_parameter("far_z", far_z)
+	mat.render_priority = priority
+	_shared_center_materials[key] = mat
+	return mat
+
+
 ## 近端裁剪：把"画面下边界所在的 z"写进本实例用到的分片材质，画面下边界之外的
 ## 片元直接丢弃。值只跟窗口尺寸有关，所以只在真的变了时写一次。
 func _update_near_clip(game) -> void:
@@ -210,18 +254,12 @@ func _update_near_clip(game) -> void:
 
 ## 轨道摆放：按当前轨道几何为覆盖范围内的每条可用轨道铺身体 / 头部分片。
 func setup_lane() -> void:
-	_layout_revision = get_parent().lane_layout_revision
 	_refresh_lane_layout(true)
 
 
 func _refresh_lane_layout(force: bool) -> void:
 	var game = get_parent()
-	var presence: float = game.lane_presence
-	var mask := TrackGeometry.note_render_mask(_lane_first, _lane_last, presence)
-	if force or mask != _available_mask:
-		_available_mask = mask
-		_available_lanes = TrackGeometry.indexes_from_mask(mask)
-		_single_style = _available_lanes.size() == 1
+	if _layout.sync(game.lane_presence, game.lane_layout_revision, force):
 		_rebuild_pieces()
 	else:
 		_update_piece_geometry()
@@ -235,32 +273,35 @@ func _rebuild_pieces() -> void:
 				old.visible = false
 				old.queue_free()
 	_pieces.clear()
-	if _available_lanes.is_empty():
+	_center_progress = -1.0
+	if _layout.available_lanes.is_empty():
 		return
-	if _single_style:
+	if _layout.single_style:
 		_pieces.append({
-			"lane": int(_available_lanes[0]),
-			"body": _duplicate_piece(_piece_body_single),
+			"lane": int(_layout.available_lanes[0]),
+			"body": _duplicate_body(_piece_body_single),
 			"head": _duplicate_piece(_piece_head_single),
 			"body_template": _piece_body_single,
 			"head_template": _piece_head_single,
+			"body_tint": _source_tint(_piece_body_single),
 		})
 	else:
-		for slot in _available_lanes.size():
+		for slot in _layout.available_lanes.size():
 			var body_template: MeshInstance3D = _piece_body_middle
 			var head_template: MeshInstance3D = _piece_head_middle
 			if slot == 0:
 				body_template = _piece_body_edge_left
 				head_template = _piece_head_edge_left
-			elif slot == _available_lanes.size() - 1:
+			elif slot == _layout.available_lanes.size() - 1:
 				body_template = _piece_body_edge_right
 				head_template = _piece_head_edge_right
 			_pieces.append({
-				"lane": int(_available_lanes[slot]),
-				"body": _duplicate_piece(body_template),
+				"lane": int(_layout.available_lanes[slot]),
+				"body": _duplicate_body(body_template),
 				"head": _duplicate_piece(head_template),
 				"body_template": body_template,
 				"head_template": head_template,
+				"body_tint": _source_tint(body_template),
 			})
 	_update_piece_geometry()
 
@@ -273,6 +314,36 @@ func _duplicate_piece(template: MeshInstance3D) -> MeshInstance3D:
 	return piece
 
 
+## 复制身体分片，改用全局共享的中心材质，并写入本长按当前的基础颜色。
+func _duplicate_body(template: MeshInstance3D) -> MeshInstance3D:
+	var piece := _duplicate_piece(template)
+	var mesh: Mesh = template.mesh
+	if mesh != null and mesh.surface_get_material(0) is ShaderMaterial:
+		var source := mesh.surface_get_material(0) as ShaderMaterial
+		var material := _shared_center_material(source, _material_priority,
+			_plane_y, _material_far_z)
+		piece.material_override = material
+		if not _clip_materials.has(material):
+			_clip_materials.append(material)
+			# 下一次可见帧按当前窗口尺寸补写 near_z
+			_clip_near_z = -INF
+		piece.set_instance_shader_parameter("center_tint", _source_tint(template))
+	return piece
+
+
+## 分片模板在场景里设置的着色器 tint，用作该分片动态配色的基础颜色。
+func _source_tint(template: MeshInstance3D) -> Color:
+	var mesh: Mesh = template.mesh
+	if mesh == null:
+		return Color.WHITE
+	var source = mesh.surface_get_material(0)
+	if source is ShaderMaterial:
+		var value = (source as ShaderMaterial).get_shader_parameter("tint")
+		if value is Color:
+			return value
+	return Color.WHITE
+
+
 func _update_piece_geometry() -> void:
 	var game = get_parent()
 	var presence: float = game.lane_presence
@@ -283,20 +354,8 @@ func _update_piece_geometry() -> void:
 		var lane := int(entry["lane"])
 		var body_template: MeshInstance3D = entry["body_template"]
 		var head_template: MeshInstance3D = entry["head_template"]
-		var body_xf: Transform3D
-		var head_xf: Transform3D
-		if _single_style:
-			var lane_xf := TrackGeometry.lane_transform(lane, presence)
-			body_xf = lane_xf * body_template.transform
-			head_xf = lane_xf * head_template.transform
-		else:
-			var world := TrackGeometry.piece_world_span(_available_lanes, slot, presence)
-			var span := TrackGeometry.lane_local_span(lane, presence, world.x, world.y)
-			var lane_xf := TrackGeometry.lane_transform(lane, presence)
-			body_xf = lane_xf \
-				* TrackGeometry.lane_piece_transform(body_template, span.x, span.y)
-			head_xf = lane_xf \
-				* TrackGeometry.lane_piece_transform(head_template, span.x, span.y)
+		var body_xf: Transform3D = _layout.transform_for(body_template, lane, slot, presence)
+		var head_xf: Transform3D = _layout.transform_for(head_template, lane, slot, presence)
 		# render_priority 已决定图层与轨道跨度；这里只补同跨度的持续时间顺序。
 		# 偏移小于一个优先级档位，不会越过相邻图层或相邻跨度。
 		body_xf.origin += duration_shift
@@ -306,7 +365,7 @@ func _update_piece_geometry() -> void:
 
 
 func covers_lane(track: int) -> bool:
-	return track >= _lane_first and track <= _lane_last
+	return track >= _layout.lane_first and track <= _layout.lane_last
 
 
 ## 本物件贡献的判定数量：开头点击 1 个 + 每个 tick 1 个
@@ -320,8 +379,7 @@ func _process(_delta: float) -> void:
 	var game = get_parent()
 	if _finished:
 		return
-	if game.lane_layout_revision != _layout_revision:
-		_layout_revision = game.lane_layout_revision
+	if not _layout.is_current(game.lane_layout_revision):
 		_refresh_lane_layout(false)
 	var now: float = game.song_position_sec
 
@@ -333,7 +391,7 @@ func _process(_delta: float) -> void:
 		#
 		var z_range: Vector2 = game.z_range_of_samples(
 			clampf(now, head_time, tail_time), tail_time, speed_group)
-		visible = not _available_lanes.is_empty() \
+		visible = not _layout.available_lanes.is_empty() \
 			and game.in_view(z_range.x, z_range.y, _plane_y)
 	if visible:
 		_update_near_clip(game)
@@ -348,8 +406,9 @@ func _process(_delta: float) -> void:
 	for entry in judge.step(now, _lanes):
 		game.apply_judgement(entry[1], popup)
 
-	# 长按结束：开头点击与全部 tick 都已落定 -> 收尾并回收
-	if not _finished and judge.is_finished():
+	# 长按走到末端才结束显示：判定点可以更早全部落定，身体仍要保留到 tail_time。
+	# 极短长按的开头点击窗口可能比末端更晚结束，因此还要等判定器收尾。
+	if not _finished and now >= tail_time and judge.is_finished():
 		_finished = true
 		for entry in judge.finish(now, _lanes):
 			game.apply_judgement(entry[1], popup)
@@ -364,6 +423,7 @@ func _process(_delta: float) -> void:
 ## 的一段落在判定线靠近镜头的一侧也能正常显示。
 func _update_pieces(game) -> void:
 	var now: float = game.song_position_sec
+	_update_center_color(now)
 	var z_head: float = game.z_for_time(head_time, speed_group)
 	var z_tail: float = game.z_for_time(tail_time, speed_group)
 	var begin: float = clampf(now, head_time, tail_time)
@@ -382,3 +442,25 @@ func _update_pieces(game) -> void:
 		(entry["body"] as MeshInstance3D).transform = body_xf * body_z
 		(entry["head"] as MeshInstance3D).transform = head_xf * head_z
 		(entry["head"] as MeshInstance3D).visible = show_head
+
+
+## 长按身体的白色中心随脱离时长由正常白色逐渐变为淡粉红色。
+## 脱离进度来自 HoldJudge：按住或还没到判定线时为 0；未按住时从开头或最近一次
+## 松手起计时，经过开头时刻的一拍时长达到上限。
+func _update_center_color(now: float) -> void:
+	if judge == null:
+		return
+	var progress: float = judge.release_progress_at(now, _lanes)
+	if progress == _center_progress:
+		return
+	_center_progress = progress
+	for entry in _pieces:
+		var body := entry["body"] as MeshInstance3D
+		var base: Color = entry["body_tint"]
+		body.set_instance_shader_parameter("center_tint", _center_color(base, progress))
+
+
+func _center_color(base: Color, progress: float) -> Color:
+	var target := Color(CENTER_ALERT_COLOR.r, CENTER_ALERT_COLOR.g,
+		CENTER_ALERT_COLOR.b, base.a)
+	return base.lerp(target, progress)

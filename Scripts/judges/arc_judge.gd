@@ -1,17 +1,17 @@
 class_name ArcJudge
 extends RefCounted
 
-## 空域（原版 SkyArea）判定机：**每个物件一份连崩状态机**，由手指位置驱动
-## （见 SkyChain；原版反编译里那套全局状态 / `_sfA` 采样可能是失真结果，不采用）。
+## 空域 / 禁区单个物件的几何与 tick 记录。类别级的脱离时长、罚时和结算由
+## SkyDetachJudge 统一推进；本类只保存该物件的判定带、tick 时间窗和各 tick 的
+## 观测值，不持有自己的倒计时或连段状态。
 ##
-## 判定点：半拍网格上的 tick，末尾离最后一个网格点 ≥2ms 才补一点
-## （见 `GameMain.judgement_ticks()`）。每个判定点只有两档：
-##   * 连段仍在（安全时长 > 0）-> Exact+（原版 Shiny）；
-##   * 强制 Miss 期 / 音符结束时已断连 -> Break（原版 Miss）；
-##   * 已断连但强制期已过 -> 判定点挂起，等回到带内复活或等音符结束一次性 Break。
+## tick 由 GameMain.sky_tick_windows() 按开头时刻拍长的半拍逐段切出，末尾不足
+## 半拍也单独成为一个 tick。每个 tick 只记录：
+##   * tick_seen：窗口内所属物件的瞬时合法 bool 是否曾为 true；
+##   * tick_max：窗口内观测到的脱离时长最大值，罚时期间为 200ms。
+## 判定只有 Exact+ 与 Break 两档。
 ##
-## 判定带：空域比画面上的飘带向外扩 0.02（归一化），禁区向内缩 0.02
-## （原版常量 `_VD._LEA = 0.02f`）。
+## 判定带沿用原有定义：空域比画面飘带向外扩 0.02（归一化），禁区向内缩 0.02。
 
 var start_time: float = 0.0
 var end_time: float = 0.0
@@ -22,37 +22,81 @@ var band_margin_sign: float = 1.0
 ## 归一化余量换算出的世界坐标长度
 var band_margin: float = 0.0
 
-## 判定点时刻（秒，升序；空域没有"开头点击"）
-var ticks: Array = []
-## 与 ticks 等长："" = 还没落定
+## tick 观测窗口（绝对歌曲秒，左闭右开）；末尾不足半拍也单独成段。
+var tick_starts: PackedFloat64Array = PackedFloat64Array()
+var tick_ends: PackedFloat64Array = PackedFloat64Array()
+## 窗口内是否见过所属物件的合法状态、观测到的最大脱离时长、窗口是否已经结束。
+var tick_seen: PackedByteArray = PackedByteArray()
+var tick_max: PackedFloat64Array = PackedFloat64Array()
+var tick_closed: PackedByteArray = PackedByteArray()
+## 与 tick 等长：空字符串表示还没落定。
 var verdicts: Array = []
 var judged_count: int = 0
 
-## 本物件自己的连崩状态机
-var chain: SkyChain = SkyChain.new()
+## 已经落定、还没有被物件脚本取走的判定：[ [下标, 档位], ... ]
+var _new_verdicts: Array = []
 
 
-func setup(tick_times: Array, start_sec: float, end_sec: float, points: Array,
+## windows 为 GameMain.sky_tick_windows() 返回的 [开始秒, 结束秒] 数组。
+func setup(windows: Array, start_sec: float, end_sec: float, points: Array,
 		margin_world: float = 0.0, margin_sign: float = 1.0) -> void:
-	ticks = tick_times.duplicate()
+	tick_starts = PackedFloat64Array()
+	tick_ends = PackedFloat64Array()
+	for item in windows:
+		tick_starts.append(float(item[0]))
+		tick_ends.append(float(item[1]))
+	var count := tick_ends.size()
+	tick_seen = PackedByteArray()
+	tick_seen.resize(count)
+	tick_seen.fill(0)
+	tick_max = PackedFloat64Array()
+	tick_max.resize(count)
+	tick_max.fill(0.0)
+	tick_closed = PackedByteArray()
+	tick_closed.resize(count)
+	tick_closed.fill(0)
 	verdicts = []
-	verdicts.resize(ticks.size())
+	verdicts.resize(count)
 	verdicts.fill("")
 	judged_count = 0
+	_new_verdicts = []
 	start_time = start_sec
 	end_time = maxf(end_sec, start_sec)
 	key_points = points
 	band_margin = margin_world
 	band_margin_sign = margin_sign
-	chain.reset(start_time)
 
 
 func judgement_point_count() -> int:
-	return ticks.size()
+	return tick_ends.size()
 
 
 func is_finished() -> bool:
-	return judged_count >= ticks.size()
+	return judged_count >= tick_ends.size()
+
+
+## 由 SkyDetachJudge 在落定时调用。
+func settle_tick(index: int, verdict: String) -> void:
+	if verdicts[index] != "":
+		return
+	verdicts[index] = verdict
+	judged_count += 1
+	_new_verdicts.append([index, verdict])
+
+
+## 物件脚本每帧取走新落定的判定，用于把结果交给计分与飘字。
+func take_new_verdicts() -> Array:
+	var out := _new_verdicts
+	_new_verdicts = []
+	return out
+
+
+## 物件结束时应由类别判定器把全部 tick 落定；这里只作最后的兜底。
+func force_break_unjudged() -> void:
+	for i in range(verdicts.size()):
+		if verdicts[i] == "":
+			tick_closed[i] = 1
+			settle_tick(i, "Break")
 
 
 # ------------------------------------------------------------------ 判定带
@@ -91,56 +135,11 @@ func is_inside(cursor_x: float, time: float) -> bool:
 	return cursor_x >= bounds.x and cursor_x <= bounds.y
 
 
-## "保持"状态：空域 = 鼠标停在带内；禁区取反（见 ForbiddenJudge）
-func held_state(inside: bool) -> bool:
+## 该物件的瞬时合法位置：空域 = 鼠标在判定带内；禁区取反（见 ForbiddenJudge）
+func legal_state(inside: bool) -> bool:
 	return inside
 
 
-## 画面上要不要给"危险"配色：空域 = 不在带内，禁区 = 停在带内
+## 画面上要不要给“危险”配色：空域 = 不在带内，禁区 = 停在带内
 func danger_state(inside: bool) -> bool:
 	return not inside
-
-
-# ------------------------------------------------------------------ 每帧判定
-## 推进到 now；返回本帧新产生的判定 [[下标, verdict], ...]
-## history 里的进/出带跳变由 ArcNote 逐帧写入（只逐帧采样，不做帧内插值估计）。
-func step(now: float, history: StateTimeline) -> Array:
-	var out: Array = []
-	# 到点的判定点逐个结算：先把状态机推进到判定点自己的时刻，再给档位
-	for i in range(ticks.size()):
-		if verdicts[i] != "":
-			continue
-		var tick_time := float(ticks[i])
-		if tick_time > now + 1e-9:
-			break
-		chain.advance_to(tick_time, history)
-		var verdict := _judge_tick(now)
-		if verdict != "":
-			verdicts[i] = verdict
-			judged_count += 1
-			out.append([i, verdict])
-	# 状态机再推进到"现在"（最多推到音符结尾：区间之外的手指位置不参与成活判定）
-	chain.advance_to(minf(now, end_time), history)
-	return out
-
-
-## 这一段结束时调用：把还挂着的判定点收尾
-func finish(now: float, history: StateTimeline) -> Array:
-	chain.advance_to(minf(now, end_time), history)
-	var out: Array = []
-	for i in range(ticks.size()):
-		if verdicts[i] != "":
-			continue
-		var verdict := "Exact+" if (chain.alive and not chain.is_forced()) else "Break"
-		verdicts[i] = verdict
-		judged_count += 1
-		out.append([i, verdict])
-	return out
-
-
-func _judge_tick(now: float) -> String:
-	if chain.is_forced():
-		return "Break"                          # 强制 Miss 期：一律 Break
-	if not chain.alive:
-		return "Break" if now > end_time + 1e-9 else ""   # 结束时仍未成活 -> Break
-	return "Exact+"                             # 连段仍在 -> Exact+
